@@ -1,0 +1,48 @@
+#!/bin/sh
+# Puts the Rust core into build/core/PLATFORM: libsonora_core.a, bindings/ and crates.json with the
+# licences of what it links.
+# usage: scripts/core ios|ios-sim    fetches the build core.lock names
+#        scripts/core --pin COMMIT   moves core.lock to the builds of another commit of sonora-core
+# With SONORA_CORE set to a checkout of sonora-core it compiles that one instead, which needs the
+# environment of scripts/build.
+set -eu
+cd "$(dirname "$0")/.."
+usage() { echo "usage: scripts/core ios|ios-sim | --pin COMMIT" >&2; exit 2; }
+# A build is a package of sonora-core whose files the registry serves by their sha256. It lets anyone read a
+# public package, but wants a token in the header all the same and takes any.
+registry() { curl -fsSL --retry 3 -H "Authorization: Bearer QQ==" "$@"; }
+package=https://ghcr.io/v2/sonorahq/sonora-core
+# macOS has the one and many Linux systems only the other.
+sums() { if command -v shasum >/dev/null; then shasum -a 256 "$@"; else sha256sum "$@"; fi; }
+
+if [ "${1:-}" = --pin ]; then
+	[ $# -eq 2 ] || usage
+	files=$(registry -H "Accept: application/vnd.oci.image.manifest.v1+json" "$package/manifests/$2" |
+		jq -r '.layers[] | "\(.digest[7:])  \(.annotations["org.opencontainers.image.title"])"' |
+		grep -E '  ios(-sim)?\.tar\.gz$')
+	printf '%s\n' "$2" "$files" > core.lock
+	exit
+fi
+
+[ $# -eq 1 ] || usage
+case $1 in ios) flags= ;; ios-sim) flags=--debug ;; *) usage ;; esac
+out=build/core/$1
+
+if [ -n "${SONORA_CORE:-}" ]; then
+	rm -rf "$out"
+	# What the C and C++ in the crates and bindgen need to know of Apple's SDK.
+	target=$(echo "aarch64-apple-$1" | tr - _)
+	apple="--target=$IOS_TRIPLE -isysroot $SDKROOT"
+	export "CC_$target=clang" "CXX_$target=clang++" "AR_$target=llvm-ar" \
+		"CFLAGS_$target=$apple" "CXXFLAGS_$target=$apple" "BINDGEN_EXTRA_CLANG_ARGS_$target=$apple"
+	# shellcheck disable=SC2086
+	exec "$SONORA_CORE/scripts/mobile" "$1" $flags "$out"
+fi
+
+sum=$(grep "  $1.tar.gz\$" core.lock)
+[ "$(cat "$out/sum" 2>/dev/null)" != "$sum" ] || exit 0
+rm -rf "$out"
+mkdir -p "$out"
+registry -o "$out/$1.tar.gz" "$package/blobs/sha256:${sum%% *}"
+(cd "$out" && echo "$sum" | sums -c >&2 && tar -xzf "$1.tar.gz" && rm "$1.tar.gz")
+echo "$sum" > "$out/sum"

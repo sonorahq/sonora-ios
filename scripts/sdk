@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Takes what scripts/build needs of Apple's out of an Xcode.xip: the SDKs of the iPhone and of its simulator, and
+the parts of Xcode's Swift that belong to them.
+
+usage: scripts/sdk Xcode_27.2.xip
+
+They land in `ios/` in the folder IOS_SDKS names (default ~/sdks), about 730 MB. An `ios/` that is there already is
+left alone. The archive is only read, and nothing else of it is unpacked.
+"""
+import collections
+import lzma
+import os
+import re
+import shutil
+import stat
+import struct
+import sys
+import xml.etree.ElementTree as ElementTree
+import zlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+DEVELOPER = "./Xcode.app/Contents/Developer/"
+SWIFT = "Toolchains/XcodeDefault.xctoolchain/usr/lib/"
+# What is taken, as a pattern of the path under DEVELOPER, and the folder of `ios/` its first group goes to.
+WANTED = [
+    (re.compile(r"Platforms/(?:iPhoneOS|iPhoneSimulator)\.platform/Developer/SDKs/((?:iPhoneOS|iPhoneSimulator)\.sdk(?:/.*)?)"), ""),
+    (re.compile(SWIFT + r"(swift/(?:apinotes|iphoneos|iphonesimulator|swiftToCxx)(?:/.*)?|swift/clang)"), "xcode-toolchain/usr/lib/"),
+    (re.compile(SWIFT + r"(clang/[0-9]+/(?:include(?:/.*)?|lib/darwin/libclang_rt\.(?:ios|iossim)\.a))"), "xcode-toolchain/usr/lib/"),
+]
+
+# Since iOS 27 the SDK has a macro `State` beside the property wrapper, and `@State` means the macro. Its
+# implementation is a plugin only macOS can load. Without the declarations `@State` is the property wrapper again.
+STATE = re.compile(
+    rb"^@attached\(accessor[^\n]*\bpublic macro State(?:<Value>)?\([^\n]*= #externalMacro\(\n[^\n]*\n\)\n", re.M)
+
+
+def content(xip):
+    """Moves `xip` to the start of its payload and returns where that ends. A xip is a xar archive of two files."""
+    magic, header, _, packed, _, _ = struct.unpack(">4sHHQQI", xip.read(28))
+    if magic != b"xar!":
+        sys.exit(f"scripts/sdk: {xip.name} is not a xip")
+    xip.seek(header)
+    toc = ElementTree.fromstring(zlib.decompress(xip.read(packed)))
+    data = next(file.find("data") for file in toc.iter("file") if file.findtext("name") == "Content")
+    start = header + packed + int(data.findtext("offset"))
+    xip.seek(start)
+    return start + int(data.findtext("length"))
+
+
+def unpacked(xip, end):
+    """Yields the payload in order. It is pbzx: blocks of xz, or plain ones where xz would not have made them smaller."""
+    if xip.read(12)[:4] != b"pbzx":
+        sys.exit(f"scripts/sdk: {xip.name} is packed in a way this script does not know")
+
+    def unpack(block):
+        return lzma.decompress(block) if block.startswith(b"\xfd7zXZ\0") else block
+
+    waiting = collections.deque()
+    threads = min(4, os.cpu_count() or 1)
+    with ThreadPoolExecutor(threads) as pool:
+        while xip.tell() < end:
+            _, size = struct.unpack(">QQ", xip.read(16))
+            waiting.append(pool.submit(unpack, xip.read(size)))
+            if len(waiting) > 2 * threads:
+                yield waiting.popleft().result()
+        while waiting:
+            yield waiting.popleft().result()
+
+
+class Stream:
+    """Reads the payload piece by piece."""
+
+    def __init__(self, blocks):
+        self.blocks = blocks
+        self.block = memoryview(b"")
+
+    def read(self, size, keep=True):
+        """The next `size` bytes, or nothing where they are only skipped."""
+        parts = []
+        while size:
+            if not self.block:
+                self.block = memoryview(next(self.blocks))
+            part, self.block = self.block[:size], self.block[size:]
+            size -= len(part)
+            if keep:
+                parts.append(part)
+        return b"".join(parts)
+
+
+def entries(stream):
+    """Yields path, mode, time and a function that reads the content for each entry of the cpio archive in the payload.
+
+    Of files that are hard links of each other only the first has the content, and the others are filled with a
+    placeholder. The first may be in another platform's SDK, so its content is kept until all links have passed.
+    """
+    linked = {}
+    while True:
+        head = stream.read(76)
+        if head[:6] != b"070707":
+            sys.exit("scripts/sdk: the archive is damaged")
+        mode, time = int(head[18:24], 8), int(head[48:59], 8)
+        path = stream.read(int(head[59:65], 8))[:-1].decode()
+        if path == "TRAILER!!!":
+            return
+        size, links, file, taken = int(head[65:76], 8), int(head[36:42], 8), head[6:18], []
+
+        if stat.S_ISREG(mode) and links > 1:
+            data = stream.read(size, keep=file not in linked)
+            data, left = linked.pop(file, (data, links))
+            if left > 1:
+                linked[file] = data, left - 1
+            yield path, mode, time, lambda: data
+            continue
+
+        def read():
+            taken.append(True)
+            return stream.read(size)
+
+        yield path, mode, time, read
+        if not taken:
+            stream.read(size, keep=False)
+
+
+def place(path):
+    """Where an entry goes under `ios/`, or None for one that is not needed."""
+    if path.startswith(DEVELOPER):
+        for pattern, folder in WANTED:
+            if match := pattern.fullmatch(path, len(DEVELOPER)):
+                return folder + match[1]
+    return None
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1].startswith("-"):
+        sys.exit("usage: scripts/sdk Xcode_27.2.xip")
+    sdks = Path(os.environ.get("IOS_SDKS") or Path.home() / "sdks")
+    ios, fresh = sdks / "ios", sdks / "ios.part"
+    if ios.exists():
+        sys.exit(f"scripts/sdk: {ios} is there already. Remove it first to replace it.")
+    shutil.rmtree(fresh, ignore_errors=True)
+    fresh.mkdir(parents=True)
+
+    patched = 0
+    with open(sys.argv[1], "rb") as xip:
+        end = content(xip)
+        for path, mode, time, read in entries(Stream(unpacked(xip, end))):
+            where = place(path)
+            if where is None:
+                continue
+            target = fresh / where
+            if stat.S_ISDIR(mode):
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = read()
+            if stat.S_ISLNK(mode):
+                target.symlink_to(data.decode())
+                continue
+            if target.match("SwiftUICore.swiftmodule/*.swiftinterface"):
+                data, found = STATE.subn(b"", data)
+                patched += found
+            target.write_bytes(data)
+            target.chmod(stat.S_IMODE(mode) | stat.S_IWUSR)
+            # Swift takes the modules Apple compiled only while their sources have the time they were compiled with.
+            os.utime(target, (time, time))
+    if not patched:
+        sys.exit("scripts/sdk: found no `macro State` in SwiftUICore, so this Xcode needs a look at STATE")
+    fresh.rename(ios)
+    print(ios)
+
+
+main()

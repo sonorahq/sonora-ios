@@ -1,0 +1,78 @@
+name: release
+
+# Builds the app with Xcode and packs the IPA for AltStore and SideStore. A tag such as v0.1.0 also
+# makes a draft of its release, which somebody has to publish. `gh workflow run release.yml` only builds.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    name: ipa
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: compare the tag with the version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(plutil -extract CFBundleShortVersionString raw App/Info.plist)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::App/Info.plist says $version"; exit 1; }
+
+      - name: build
+        run: |
+          xcodebuild -version
+          scripts/build --device --release
+
+      - name: pack
+        run: scripts/ipa
+
+      - name: check
+        run: |
+          mkdir out && ditto -x -k build/Sonora-*.ipa out
+          app=out/Payload/Sonora.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          for bundle in "$app" "$app/PlugIns/Widgets.appex"; do
+            codesign --display --entitlements - --xml "$bundle" | grep -q group.org.sonorahq.sonora
+            plutil -extract DTXcodeBuild raw "$bundle/Info.plist"
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ipa
+          path: build/Sonora-*.ipa
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  draft:
+    name: draft
+    if: github.ref_type == 'tag'
+    needs: ipa
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ipa
+
+      - name: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Sonora-*.ipa --repo "$GITHUB_REPOSITORY" \
+            --draft --generate-notes --title "$GITHUB_REF_NAME"

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Compiles App/AppIcon/AppIcon.icon into App/Resources/Assets.car, which holds the icon's default,
+# dark, clear and tinted looks. The finished file is in the repository, so this runs only after a
+# change to the icon.
+# Apple's actool needs a Mac. accord (MIT) writes the same format, pinned here by its commit.
+set -eu
+cd "$(dirname "$0")/.."
+
+commit=b61b5620ff2a80321fe780815e792124b4f9a57d
+tools=$PWD/build/accord/$commit
+if [ ! -x "$tools/bin/accord" ]; then
+	CARGO_TARGET_DIR="$PWD/build/accord/target" cargo install --locked --root "$tools" \
+		--git https://github.com/MiloLug/dine-accord --rev "$commit" accord
+fi
+
+out=build/icon
+rm -rf "$out"
+mkdir -p "$out"
+"$tools/bin/accord" --compile "$out" --platform iphoneos --minimum-deployment-target 18.0 \
+	--target-device iphone --app-icon AppIcon --output-partial-info-plist "$out/partial.plist" \
+	App/AppIcon/AppIcon.icon >/dev/null
+cp "$out/Assets.car" App/Resources/Assets.car

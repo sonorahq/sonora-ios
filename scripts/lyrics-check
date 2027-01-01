@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs the motion of the timed lyrics through random songs and random hands without a phone, and
+# checks in every frame that no line passes another or leaves its spring.
+# Half of the songs are invented on the way, the others are the sheets in App/Tests/lyrics.
+# usage: scripts/lyrics-check [--runs N] [--seed N] [FILE.lrc...]
+# A failed run prints its seed, and `--runs 1 --seed N` runs it again with every event on the way.
+# SWIFTC names the compiler (default swift.org's in $IOS_SDKS/swift-*).
+set -eu
+cd "$(dirname "$0")/.."
+
+sdks=${IOS_SDKS:-$HOME/sdks}
+swiftc=${SWIFTC:-$(ls -d "$sdks"/swift-*/usr/bin/swiftc | sort -V | tail -1)}
+out=build/check
+mkdir -p "$out"
+"$swiftc" -O -swift-version 5 -module-name LyricsCheck App/Sources/Views/Player/LyricsMotion.swift App/Tests/lyrics/*.swift \
+	-o "$out/lyrics-check"
+libs=$(dirname "$(dirname "$swiftc")")/lib/swift/linux
+LD_LIBRARY_PATH=$libs exec "$out/lyrics-check" "$@" App/Tests/lyrics/*.json

@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Writes the translations in `i18n/` as iOS takes them. `scripts/build` runs it before every build.
+
+usage: scripts/strings FOLDER
+
+FOLDER takes an `.lproj` for every locale and `Words.swift`, through which the app names its texts. A key
+such as `common-show-all` becomes `Words.commonShowAll`, a function where the text is given something. One
+that chooses by a number takes that number first. What a locale lacks is written into it in English, except
+for a text that chooses by a number, which `Words` takes from the English folder with the plural rules of English.
+"""
+import re
+import sys
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from fluent import CATEGORIES, SOURCE, Var, load
+
+PLIST = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' \
+    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict>\n'
+FOLDERS = {"en-US": "en", "zh-CN": "zh-Hans", "zh-TW": "zh-Hant"}
+# Why the app asks the listener for something, which the system reads by the names of Info.plist.
+REASONS = {
+    "NSLocalNetworkUsageDescription": "reason-local-network",
+    "NSAppleMusicUsageDescription": "reason-apple-music",
+}
+
+SWIFT = '''import Foundation
+
+/// Every text of the app in the listener's language, written by scripts/strings from i18n/.
+enum Words {
+    /// The language the system chose for the app, whose rules decide between plural forms.
+    private static let locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
+
+    /// The English texts, for a plural the language lacks.
+    private static let english = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:))
+
+    private static func text(_ key: String) -> String { Bundle.main.localizedString(forKey: key, value: nil, table: nil) }
+
+    private static func text(_ key: String, _ args: any CustomStringConvertible...) -> String {
+        String(format: text(key), locale: locale, arguments: args.map { $0.description })
+    }
+
+    private static func plural(_ key: String, _ count: some BinaryInteger, _ args: any CustomStringConvertible...) -> String {
+        let given: [any CVarArg] = [Int64(clamping: count)] + args.map { $0.description }
+        let format = text(key)
+        guard format == key, let english else { return String(format: format, locale: locale, arguments: given) }
+        let missing = english.localizedString(forKey: key, value: nil, table: nil)
+        return String(format: missing, locale: Locale(identifier: "en"), arguments: given)
+    }
+
+    /// A text of the core in the listener's language where it is a key, and as it is where a service wrote it.
+    static func translated(_ text: String) -> String { named.contains(text) ? self.text(text) : text }
+
+    /// The language with an ISO 639-1 code by its name, or the code where the app has none.
+    static func language(_ code: String) -> String { named.contains("language-\\(code)") ? text("language-\\(code)") : code }
+
+'''
+
+
+def camel(key):
+    return re.sub(r"-(\w)", lambda letter: letter[1].upper(), key)
+
+
+def written(parts, args, first=1):
+    """A text as a format, with the places it is filled in numbered by `args` from `first` on. One that is
+    given nothing is no format, unless something else comes `first`."""
+    return "".join(
+        f"%{args.index(part.name) + first}$@" if isinstance(part, Var) else part.replace("%", "%%") if args or first > 1 else part
+        for part in parts
+    )
+
+
+def quoted(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
+
+
+def plural(key, message, args):
+    """A message that chooses by a number, for a `.stringsdict`. The number comes first and is only chosen by.
+    Where the text shows it, it is given once more as text."""
+    forms = "".join(
+        f"\t\t\t<key>{form}</key><string>{escape(written(message.forms[form], args, 2))}</string>\n"
+        for form in CATEGORIES if form in message.forms
+    )
+    return (
+        f"\t<key>{key}</key>\n\t<dict>\n\t\t<key>NSStringLocalizedFormatKey</key><string>%1$#@count@</string>\n"
+        "\t\t<key>count</key>\n\t\t<dict>\n\t\t\t<key>NSStringFormatSpecTypeKey</key><string>NSStringPluralRuleType</string>\n"
+        f"\t\t\t<key>NSStringFormatValueTypeKey</key><string>lld</string>\n{forms}\t\t</dict>\n\t</dict>\n"
+    )
+
+
+def accessor(key, message):
+    """The Swift through which the app names a message."""
+    args, count = message.args(), message.count
+    if not args and not count:
+        return f'    static var {camel(key)}: String {{ text("{key}") }}\n'
+    given = [f"{camel(arg)}: some CustomStringConvertible" for arg in args if arg != count]
+    passed = "".join(f", {'count' if arg == count else camel(arg)}" for arg in args)
+    if count:
+        given.insert(0, "_ count: some BinaryInteger")
+        return f'    static func {camel(key)}({", ".join(given)}) -> String {{ plural("{key}", count{passed}) }}\n'
+    return f'    static func {camel(key)}({", ".join(given)}) -> String {{ text("{key}"{passed}) }}\n'
+
+
+def main(folder):
+    found = load()
+    english = found[SOURCE]
+    for locale, messages in found.items():
+        path = Path(folder) / f"{FOLDERS.get(locale, locale)}.lproj"
+        path.mkdir(parents=True, exist_ok=True)
+        translated = messages.keys()
+        messages = english | messages
+        strings, plurals = "", ""
+        for key, message in messages.items():
+            args = english[key].args()
+            if english[key].count:
+                plurals += plural(key, message, args) if key in translated else ""
+            else:
+                strings += f'{quoted(key)} = {quoted(written(message.forms["other"], args))};\n'
+        (path / "Localizable.strings").write_text(strings, encoding="utf-8")
+        (path / "Localizable.stringsdict").write_text(f"{PLIST}{plurals}</dict>\n</plist>\n", encoding="utf-8")
+        reasons = "".join(f'{name} = {quoted(messages[key].forms["other"][0])};\n' for name, key in REASONS.items())
+        (path / "InfoPlist.strings").write_text(reasons, encoding="utf-8")
+
+    plain = [key for key, message in english.items() if "-" in key and not message.count and not message.args()]
+    named = "    /// The keys of the texts that need nothing filled in.\n    private static let named: Set<String> = [\n"
+    named += "".join(f'        "{key}",\n' for key in plain) + "    ]\n\n"
+    accessors = "".join(accessor(key, message) for key, message in english.items() if key not in REASONS.values())
+    (Path(folder) / "Words.swift").write_text(f"{SWIFT}{named}{accessors}}}\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("usage: strings FOLDER")
+    main(sys.argv[1])

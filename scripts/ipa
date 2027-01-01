@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Packs the iPhone build as an IPA that AltStore and SideStore can install with working widgets.
+
+usage: scripts/ipa [APP]
+
+APP is the bundle of `scripts/build --device --release` (default build/device/Sonora.app). The IPA is written to
+build/Sonora-VERSION.ipa, and APP stays as it is. The signature has no certificate, so an iPhone does not run the IPA
+until a tool has signed it. It only names the app group in `App/group.entitlements`. AltStore and SideStore read the
+group from there, and without it they leave the app and its widgets without a shared folder.
+
+A Mac signs with its own codesign. Elsewhere rcodesign has to be on the path.
+"""
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GROUP = ROOT / "App/group.entitlements"
+WIDGETS = "PlugIns/Widgets.appex"
+
+
+def fail(message):
+    sys.exit(f"scripts/ipa: {message}")
+
+
+def run(*command):
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode:
+        fail(f"{command[0]} failed\n{done.stderr}")
+
+
+def sign(app, signed):
+    """Writes a copy of `app` to `signed` in which the app and its widgets name the group."""
+    if sys.platform == "darwin":
+        shutil.copytree(app, signed, symlinks=True)
+        # The signature of the app covers the one of the widgets, which therefore comes first.
+        for bundle in (signed / WIDGETS, signed):
+            run("codesign", "--force", "--sign", "-", "--entitlements", str(GROUP), str(bundle))
+        return
+    if not shutil.which("rcodesign"):
+        fail("rcodesign is missing, see README.md")
+    run("rcodesign", "sign", "--entitlements-xml-file", str(GROUP),
+        "--entitlements-xml-file", f"{WIDGETS}:{GROUP}", str(app), str(signed))
+
+
+def pack(signed, ipa):
+    """Zips the app into the folder Payload, as an IPA has it. The executables stay executable."""
+    with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(signed.rglob("*")):
+            if path.is_file():
+                archive.write(path, Path("Payload/Sonora.app") / path.relative_to(signed))
+
+
+def main():
+    if len(sys.argv) > 2 or sys.argv[1:] in (["-h"], ["--help"]):
+        sys.exit(__doc__.strip())
+    app = Path(sys.argv[1]) if sys.argv[1:] else ROOT / "build/device/Sonora.app"
+    if not (app / WIDGETS / "Widgets").is_file():
+        fail(f"no app with widgets in {app}, run scripts/build --device --release first")
+    info = plistlib.loads((app / "Info.plist").read_bytes())
+    if info["CFBundleSupportedPlatforms"] != ["iPhoneOS"]:
+        fail(f"{app} is not a build for an iPhone")
+    ipa = ROOT / f"build/Sonora-{info['CFBundleShortVersionString']}.ipa"
+    ipa.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        signed = Path(folder) / "Sonora.app"
+        sign(app, signed)
+        pack(signed, ipa)
+    print(ipa)
+
+
+main()

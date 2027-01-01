@@ -1,0 +1,166 @@
+#!/bin/sh
+# Builds Sonora.app for the iOS simulator or an iPhone: the SwiftUI sources against Apple's SDK, linked with the
+# Rust core that scripts/core fetches. On a Mac the Xcode that is selected does all of it, which is how releases
+# are built. Linux takes what the next lines name.
+# usage: scripts/build [--device] [--release] [--meter]
+# --meter builds in the frame meter, which logs how smooth every animation was.
+# A build without --release has DEBUG set for Swift. The core of the simulator is always a debug build
+# and that of the iPhone always a release one.
+# The widgets are an extension of their own in PlugIns/Widgets.appex, compiled beside the app.
+# The bundle lands unsigned in build/<sim|device>/Sonora.app. Whoever signs it for a phone has to give the app
+# and the extension the app group they share, or the widgets stay empty.
+# IOS_SDKS names the folder with ios/, which scripts/sdk fills, and with swift.org's toolchain as swift-*/
+# (default ~/sdks). SWIFTC names another compiler. ld64.lld has to be on the path.
+set -eu
+cd "$(dirname "$0")/.."
+
+sdks=${IOS_SDKS:-$HOME/sdks}
+kind=sim
+meter=
+swift_opt="-Onone -D DEBUG"
+for arg in "$@"; do
+	case $arg in
+	--device) kind=device ;;
+	--meter) meter="-D METER" ;;
+	--release) swift_opt=-O ;;
+	*) echo "usage: scripts/build [--device] [--release] [--meter]" >&2; exit 2 ;;
+	esac
+done
+
+if [ "$kind" = device ]; then
+	core=ios
+	platform=iPhoneOS
+	runtime=ios
+	triple_end=
+else
+	core=ios-sim
+	platform=iPhoneSimulator
+	runtime=iossim
+	triple_end=-simulator
+fi
+
+# The oldest iOS the app runs on, as Info.plist names it.
+IOS_MIN=$(sed -n 's/.*MinimumOSVersion<.key><string>\([0-9.]*\).*/\1/p' App/Info.plist)
+
+triple=arm64-apple-ios$IOS_MIN$triple_end
+# clang reads the version of the SDK from SDKROOT. Without it the app claims to be built with the SDK of its
+# oldest iOS, and iOS 26 draws it in the old design, with no Liquid Glass.
+if [ "$(uname)" = Darwin ]; then
+	mac=1
+	sdk=$(echo "$platform" | tr '[:upper:]' '[:lower:]')
+	swiftc=$(xcrun --sdk "$sdk" --find swiftc)
+	SDKROOT=$(xcrun --sdk "$sdk" --show-sdk-path)
+	compile() { "$swiftc" -target "$triple" -sdk "$SDKROOT" "$@"; }
+else
+	mac=
+	swiftc=${SWIFTC:-$(ls -d "$sdks"/swift-*/usr/bin/swiftc 2>/dev/null | sort -V | tail -1)}
+	lld=$(command -v ld64.lld) || { echo "scripts/build: ld64.lld is missing, install LLVM's lld" >&2; exit 1; }
+	[ -n "$swiftc" ] || { echo "scripts/build: no Swift in $sdks, see README.md" >&2; exit 1; }
+	SDKROOT=$(ls -d "$sdks/ios/$platform"*.sdk 2>/dev/null | sort -V | tail -1)
+	[ -n "$SDKROOT" ] || { echo "scripts/build: no $platform SDK in $sdks/ios, run scripts/sdk" >&2; exit 1; }
+	xcode=$sdks/ios/xcode-toolchain/usr/lib
+	# Compiles for the phone, with Xcode's own Swift resources, since swift.org's have none for iOS. The lld that
+	# comes with the toolchain cannot link for iOS.
+	compile() {
+		"$swiftc" -target "$triple" -sdk "$SDKROOT" -resource-dir "$xcode/swift" -use-ld=lld -ld-path="$lld" "$@"
+	}
+fi
+export SDKROOT
+export IPHONEOS_DEPLOYMENT_TARGET="$IOS_MIN"
+
+IOS_TRIPLE=$triple scripts/core "$core"
+core=build/core/$core
+
+out=build/$kind
+app=$out/Sonora.app
+rm -rf "$app"
+mkdir -p "$app"
+
+# The texts of both bundles, with the Swift that names them.
+words=$out/i18n
+rm -rf "$words"
+scripts/strings "$words"
+
+# The simulator reads an app's entitlements from a section of its executable. A device build takes
+# them from its provisioning profile.
+entitlements=
+widget_entitlements=
+section="-Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker"
+if [ "$kind" = sim ]; then
+	entitlements="$section App/simulator.entitlements"
+	widget_entitlements="$section App/Widgets/simulator.entitlements"
+fi
+
+# A static library carries no list of what it links, so the frameworks the Rust crates call are
+# named here.
+frameworks="-framework Security -framework CoreFoundation -framework SystemConfiguration
+	-framework AudioToolbox -framework AVFAudio -framework CoreAudio"
+
+# Availability checks call into clang's runtime library, which swiftc does not find by itself
+# outside Xcode.
+clang_rt=
+[ -n "$mac" ] || clang_rt=$(ls "$xcode"/clang/*/lib/darwin/libclang_rt.$runtime.a)
+
+# Describes the intents of App/Shared to the system for one bundle, which Xcode would read out of the sources.
+# usage: intents MODULE BUNDLE
+intents() {
+	mkdir -p "$2/Metadata.appintents"
+	sed "s/@NAME@/$1/; s/@MODULE@/${#1}$1/" App/Shared/intents.json > "$2/Metadata.appintents/extract.actionsdata"
+	echo '{ "toolsVersion": "27A225b", "version": "3.0" }' > "$2/Metadata.appintents/version.json"
+}
+
+widgets=$app/PlugIns/Widgets.appex
+mkdir -p "$widgets/Icons"
+# shellcheck disable=SC2086
+compile -parse-as-library -swift-version 5 $swift_opt \
+	-application-extension -module-name SonoraWidgets \
+	$(find App/Widgets App/Shared -name '*.swift' | sort) \
+	App/Sources/Look/Appearance.swift App/Sources/Look/Icon.swift App/Sources/Look/Theme.swift "$words/Words.swift" ${clang_rt:+"$clang_rt"} \
+	-Xlinker -e -Xlinker _NSExtensionMain $widget_entitlements \
+	-o "$widgets/Widgets" &
+widgets_job=$!
+
+# shellcheck disable=SC2086
+compile -parse-as-library -swift-version 5 $swift_opt $meter \
+	-module-name SonoraApp -import-objc-header "$core/bindings/sonora_coreFFI.h" \
+	$(find App/Sources App/Shared -name '*.swift' | sort) "$words/Words.swift" \
+	"$core/bindings/sonora_core.swift" "$core/libsonora_core.a" ${clang_rt:+"$clang_rt"} \
+	$frameworks $entitlements -lc++ -liconv \
+	-o "$app/Sonora"
+wait "$widgets_job"
+
+printf 'APPL????' > "$app/PkgInfo"
+sed "s/@PLATFORM@/$platform/" App/Info.plist > "$app/Info.plist"
+[ -d App/Resources ] && cp -R App/Resources/. "$app/"
+cp -R "$words"/*.lproj "$app/"
+intents SonoraApp "$app"
+
+value() { sed -n "s/.*$1<.key><string>\([0-9.]*\).*/\1/p" App/Info.plist; }
+sed "s/@PLATFORM@/$platform/; s/@MINIMUM@/$IOS_MIN/; s/@VERSION@/$(value CFBundleShortVersionString)/
+	s/@BUILD@/$(value CFBundleVersion)/" App/Widgets/Info.plist > "$widgets/Info.plist"
+for face in Regular Medium SemiBold Bold; do cp "App/Resources/Fonts/Inter-$face.ttf" "$widgets/"; done
+cp App/Resources/Icons/*.svg "$widgets/Icons/"
+cp -R "$words"/*.lproj "$widgets/"
+intents SonoraWidgets "$widgets"
+
+# Writes into an Info.plist which Xcode and SDK built the bundle, as Xcode does. App Store Connect asks for it.
+# usage: built_with INFO_PLIST
+built_with() {
+	version=$(xcodebuild -version | awk 'NR == 1 { split($2, part, "."); printf "%02d%d%d", part[1], part[2], part[3] }')
+	sdk_build=$(xcrun --sdk "$sdk" --show-sdk-build-version)
+	sdk_version=$(xcrun --sdk "$sdk" --show-sdk-version)
+	for pair in BuildMachineOSBuild="$(sw_vers -buildVersion)" DTCompiler=com.apple.compilers.llvm.clang.1_0 \
+		DTPlatformBuild="$sdk_build" DTPlatformName="$sdk" DTPlatformVersion="$sdk_version" \
+		DTSDKBuild="$sdk_build" DTSDKName="$sdk$sdk_version" DTXcode="$version" \
+		DTXcodeBuild="$(xcodebuild -version | awk 'NR == 2 { print $3 }')"; do
+		plutil -replace "${pair%%=*}" -string "${pair#*=}" "$1"
+	done
+}
+if [ -n "$mac" ]; then
+	built_with "$app/Info.plist"
+	built_with "$widgets/Info.plist"
+fi
+
+cp COPYING "$app/COPYING"
+cp "$core/crates.json" "$app/crates.json"
+echo "$app"

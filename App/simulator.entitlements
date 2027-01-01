@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	What a simulator build is entitled to. The simulator reads an app's entitlements from the
+	__entitlements section of its executable, and its keychain answers only an app that names an
+	access group. A device build takes its entitlements from the profile it is signed with.
+-->
+<plist version="1.0">
+<dict>
+	<key>application-identifier</key>
+	<string>SONORA.org.sonorahq.sonora</string>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>SONORA.org.sonorahq.sonora</string>
+	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.org.sonorahq.sonora</string>
+	</array>
+</dict>
+</plist>

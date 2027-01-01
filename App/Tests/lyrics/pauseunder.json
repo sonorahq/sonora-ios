@@ -1,0 +1,37 @@
+{"name":"pauseunder","durationMs":240000,"lines":[
+{"s":4000,"e":6000,"t":"Miren gor ash faymigor pel","w":[
+{"s":4000,"e":4400,"t":"Miren "},
+{"s":4400,"e":4800,"t":"gor "},
+{"s":4800,"e":5200,"t":"ash "},
+{"s":5200,"e":5600,"t":"faymigor "},
+{"s":5600,"e":6000,"t":"pel"}],"c":false},
+{"s":7000,"e":24000,"t":"Lodum benbengor faytuolo bentuo kemora","w":[
+{"s":7000,"e":10400,"t":"Lodum "},
+{"s":10400,"e":13800,"t":"benbengor "},
+{"s":13800,"e":17200,"t":"faytuolo "},
+{"s":17200,"e":20600,"t":"bentuo "},
+{"s":20600,"e":24000,"t":"kemora"}],"c":false},
+{"s":8000,"e":10000,"t":"Pel pelkemta dummi wil kem","w":[
+{"s":8000,"e":8400,"t":"Pel "},
+{"s":8400,"e":8800,"t":"pelkemta "},
+{"s":8800,"e":9200,"t":"dummi "},
+{"s":9200,"e":9600,"t":"wil "},
+{"s":9600,"e":10000,"t":"kem"}],"c":true},
+{"s":18000,"e":21000,"t":"Fayben mita ni wil lis","w":[
+{"s":18000,"e":18600,"t":"Fayben "},
+{"s":18600,"e":19200,"t":"mita "},
+{"s":19200,"e":19800,"t":"ni "},
+{"s":19800,"e":20400,"t":"wil "},
+{"s":20400,"e":21000,"t":"lis"}],"c":false},
+{"s":25000,"e":27000,"t":"Gorpel mimi ora oraoraash tuoash","w":[
+{"s":25000,"e":25400,"t":"Gorpel "},
+{"s":25400,"e":25800,"t":"mimi "},
+{"s":25800,"e":26200,"t":"ora "},
+{"s":26200,"e":26600,"t":"oraoraash "},
+{"s":26600,"e":27000,"t":"tuoash"}],"c":false},
+{"s":28000,"e":30000,"t":"Taashgor loora lisgor orakemfay bentuo","w":[
+{"s":28000,"e":28400,"t":"Taashgor "},
+{"s":28400,"e":28800,"t":"loora "},
+{"s":28800,"e":29200,"t":"lisgor "},
+{"s":29200,"e":29600,"t":"orakemfay "},
+{"s":29600,"e":30000,"t":"bentuo"}],"c":false}]}
