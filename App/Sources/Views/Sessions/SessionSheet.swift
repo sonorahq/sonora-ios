@@ -133,9 +133,9 @@ private struct SessionRoom: View {
             Panel {
                 ForEach(Array(session.members.enumerated()), id: \.element.id) { index, member in
                     if index > 0 { PanelLine(lead: 64) }
-                    MemberRow(member: member, removes: session.hosting && !member.you) {
-                        app.listening.remove(member)
-                    }
+                    MemberRow(
+                        name: member.name, image: member.image, detail: member.service, host: member.host, you: member.you,
+                        remove: session.hosting && !member.you ? { app.listening.remove(member) } : nil)
                 }
             }
             .opacity(session.reconnecting ? 0.5 : 1)
@@ -154,25 +154,38 @@ private struct SessionRoom: View {
     private var spaced: String { "\(session.code.prefix(3)) \(session.code.dropFirst(3))" }
 }
 
-private struct MemberRow: View {
-    let member: SessionMember
-    let removes: Bool
-    let remove: () -> Void
+/// Somebody the listener is together with. A tap opens what `open` leads to, and `remove` sends them out.
+struct MemberRow: View {
+    let name: String
+    let image: String?
+    var detail: String?
+    let host: Bool
+    let you: Bool
+    var open: (() -> Void)?
+    var remove: (() -> Void)?
 
     var body: some View {
-        let name = member.you ? Words.devicesJamYou : member.name.isEmpty ? Words.guest : member.name
+        let shown = you ? Words.devicesJamYou : name.isEmpty ? Words.guest : name
+        if let open {
+            Button(action: open) { row(shown) }.buttonStyle(RowPressStyle())
+        } else {
+            row(shown)
+        }
+    }
+
+    private func row(_ shown: String) -> some View {
         HStack(spacing: 12) {
-            AccountBadge(name: member.name, avatar: member.image, size: 36).accessibilityHidden(true)
+            AccountBadge(name: name, avatar: image, size: 36).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 0) {
-                Text(name).type(.calloutMedium).foregroundStyle(Theme.title).fadesOut(name)
-                if let service = member.service {
-                    Text(service).type(.footnote).foregroundStyle(Theme.muted)
+                Text(shown).type(.calloutMedium).foregroundStyle(Theme.title).fadesOut(shown)
+                if let detail {
+                    Text(detail).type(.footnote).foregroundStyle(Theme.muted)
                 }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if member.host { Text(Words.devicesJamHost).type(.footnote).foregroundStyle(Theme.muted) }
-            if removes {
+            if host { Text(Words.devicesJamHost).type(.footnote).foregroundStyle(Theme.muted) }
+            if let remove {
                 Button {
                     Haptic.tap()
                     remove()
@@ -186,7 +199,7 @@ private struct MemberRow: View {
                         .contentShape(Capsule().inset(by: -4))
                 }
                 .buttonStyle(GroundPress())
-                .accessibilityLabel(Words.devicesJamRemoveMember(name: name))
+                .accessibilityLabel(Words.devicesJamRemoveMember(name: shown))
             }
         }
         .padding(.horizontal, 16)

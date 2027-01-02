@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Says where the music plays with Sonora Remote: on this phone or on another device of the listener's Sonora account,
-/// which the player shows and controls once it is chosen. The volume of that device stands under them, since the
-/// phone's own buttons cannot reach it, and then the way to a session.
+/// Says where the music plays: on this phone, on another Sonora app of the listener or on a device of one of their
+/// services, which the player shows and controls once it is chosen. The volume of that device stands under them, since
+/// the phone's own buttons cannot reach it, and while the phone plays itself the way to its speakers and headphones.
+/// Last come the ways to listen together.
 struct OwnDevicesSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -20,15 +21,13 @@ struct OwnDevicesSheet: View {
                     }
                 }
                 if let volume = away?.volume { Panel { VolumeRow(volume: volume) }.transition(.opacity) }
+                if away == nil, app.player.playback.device == nil { Panel { OutputRow() } }
                 Panel {
-                    Button {
-                        app.sheet = .session
-                    } label: {
-                        SettingRow(title: Words.playerSessions, icon: "users-round-collaboration") {
-                            Icon("chevron-right", size: 16).foregroundStyle(Theme.faint)
-                        }
+                    way(to: .session, Words.playerSessions)
+                    if app.jams.state.available {
+                        PanelLine(lead: 52)
+                        way(to: .jam, Words.devicesSpotifyJams)
                     }
-                    .buttonStyle(RowPressStyle())
                 }
             }
             .animation(.smooth(duration: 0.3), value: away?.volume == nil)
@@ -40,6 +39,17 @@ struct OwnDevicesSheet: View {
         SettingRow(title: Words.thisPhone, icon: "smartphone", detail: spotify) { tick }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isSelected)
+    }
+
+    private func way(to sheet: AppSheet, _ title: String) -> some View {
+        Button {
+            app.sheet = sheet
+        } label: {
+            SettingRow(title: title, icon: "users-round-collaboration") {
+                Icon("chevron-right", size: 16).foregroundStyle(Theme.faint)
+            }
+        }
+        .buttonStyle(RowPressStyle())
     }
 
     private func line(_ row: DeviceRow) -> some View {
@@ -127,7 +137,7 @@ extension DeviceNote {
 }
 
 extension AppModel {
-    /// Has the music play on the device `id` of the listener's Sonora account, or on this phone without one.
+    /// Has the music play on the device `id` of `own.devices`, or on this phone without one.
     func play(on id: Int64?) {
         Haptic.tap()
         player.choose(id)

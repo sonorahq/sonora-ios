@@ -520,6 +520,9 @@ extension AppModel {
                     offerSignIn(
                         Words.toastLinkSignIn(name: service),
                         slug: services.first { $0.name == service }?.slug ?? "")
+                case .jam(let link):
+                    jams.peek(link)
+                    sheet = .jam
                 case .nowhere: toast = nowhere
                 case .bare: break
                 }
@@ -592,9 +595,11 @@ enum AppSheet: Identifiable {
     case edit(Playlist)
     /// The devices an account plays on in place of Sonora.
     case devices(String)
-    /// The devices of the listener's Sonora account, with the volume of the chosen one.
+    /// Everywhere the music can play, with the volume of the chosen device.
     case ownDevices
     case session
+    /// The Jam of the Spotify account.
+    case jam
     /// A service to sign in to, with the kept sign-in that is renewed where there is one.
     case signIn(Service, KeptAccount?)
 
@@ -607,6 +612,7 @@ enum AppSheet: Identifiable {
         case .devices(let provider): "devices-\(provider)"
         case .ownDevices: "own-devices"
         case .session: "session"
+        case .jam: "jam"
         case .signIn(let service, let kept): "sign-in-\(kept?.slug ?? service.slug)"
         }
     }
@@ -615,7 +621,7 @@ enum AppSheet: Identifiable {
     var belongs: Bool {
         switch self {
         case .add, .create, .edit, .devices: true
-        case .accounts, .ownDevices, .session, .signIn: false
+        case .accounts, .ownDevices, .session, .jam, .signIn: false
         }
     }
 }
@@ -636,6 +642,7 @@ struct MenuSheets: ViewModifier {
                 case .devices(let provider): DeviceSheet(provider: provider)
                 case .ownDevices: OwnDevicesSheet()
                 case .session: SessionSheet()
+                case .jam: JamSheet()
                 case .signIn(let service, let kept):
                     SignInSheet(service: service, guest: app.isGuest(of: service), kept: kept)
                 }

@@ -299,9 +299,6 @@ struct PlayerLayout: Equatable {
     let safeBottom: CGFloat
     /// The bar the player grows out of.
     var look = BarLook.together
-    /// Whether the menu stands beside the heart under the large cover too. It does without Sonora Remote,
-    /// whose button stands in the other corner over the cover.
-    var paired = false
 
     /// From the edge of the screen to everything but the large cover.
     static let margin: CGFloat = 32

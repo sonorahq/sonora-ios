@@ -138,6 +138,9 @@ final class Player {
     var wantsPlay: Bool { playback.status == .playing || playback.status == .loading }
     /// The other device all of this is about, while that is the chosen one.
     var away: AwayDevice? { playback.away }
+    /// Whether the songs to come can be moved and taken out. The devices of a service take a song at the end of their
+    /// queue and no other change to it.
+    var editsQueue: Bool { away?.editsQueue ?? true }
     /// Whether music plays or is about to on this phone itself.
     var soundsHere: Bool { wantsPlay && away == nil }
 

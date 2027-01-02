@@ -51,7 +51,8 @@ final class OwnAccount {
     private(set) var failure: String?
     /// Goes up when the history holds other plays than before, as those of another device.
     private(set) var plays = 0
-    /// Where the music can play, this phone first. Empty while no other device of the listener is connected.
+    /// Where the music can play, this phone first: the listener's other Sonora apps and the devices of their services,
+    /// such as those of Spotify Connect, which need no Sonora account. Empty while there is no other.
     private(set) var devices: [DeviceRow] = []
     /// Told that the history holds other plays than before, and whether somebody is still signed in.
     @ObservationIgnored var onPlays: (_ signedIn: Bool) -> Void = { _ in }
@@ -71,6 +72,7 @@ final class OwnAccount {
         let relay = OwnRelay()
         relay.own = self
         core?.watchSonoraAccount(watcher: relay)
+        core?.tellPhoneName(name: UIDevice.current.name)
         read()
         look()
     }
@@ -141,7 +143,7 @@ final class OwnAccount {
         look()
     }
 
-    /// Takes in whether the app is in front. The account tells at once what other devices do while it is and while
+    /// Takes in whether the app is in front. The account and the services tell at once what other devices do while it is and while
     /// music plays.
     func stands(inFront now: Bool) {
         guard now != front else { return }
@@ -150,9 +152,9 @@ final class OwnAccount {
         if now { loudness.look() } else { linger() }
     }
 
-    /// Has the system leave an app that is out of sight the time to tell the account its last word.
+    /// Has the system leave an app that is out of sight the time to tell the other devices its last word.
     func linger() {
-        guard account != nil, lingering == .invalid else { return }
+        guard account != nil || !devices.isEmpty, lingering == .invalid else { return }
         lingering = UIApplication.shared.beginBackgroundTask(withName: "account") { [weak self] in
             MainActor.assumeIsolated { self?.settled() }
         }

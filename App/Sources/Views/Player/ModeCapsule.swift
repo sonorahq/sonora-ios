@@ -41,7 +41,11 @@ struct ModeCapsule: View {
             }
             .contentShape(Rectangle())
             .gesture(TouchHold(began: touch, moved: follow, ended: pick, cancelled: release))
-            if app.listening.current != nil { session }
+            if app.listening.current != nil {
+                company(.session, Words.session)
+            } else if app.jams.state.jam != nil {
+                company(.jam, Words.devicesSpotifyJams)
+            }
         }
         .drowses()
         .padding(.horizontal, Self.end)
@@ -118,10 +122,10 @@ struct ModeCapsule: View {
         }
     }
 
-    /// The way to the session, there while the listener is in one.
-    private var session: some View {
+    /// The way to the session or the Jam, there while the listener is in one.
+    private func company(_ sheet: AppSheet, _ title: String) -> some View {
         Button {
-            app.sheet = .session
+            app.sheet = sheet
         } label: {
             Icon("users-round-collaboration", size: 18)
                 .foregroundStyle(player.sleeve.accent)
@@ -129,7 +133,7 @@ struct ModeCapsule: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.88))
-        .accessibilityLabel(Words.session)
+        .accessibilityLabel(title)
         .transition(.opacity)
     }
 

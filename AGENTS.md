@@ -202,8 +202,8 @@ and run `scripts/core --pin <commit>` here with the full commit it built. Move t
   goes through `locally`, so it is not shared back. A call or headphones that come off are
   `stand_aside`, which pauses this phone alone.
 - The playback the devices of a Sonora account share is called Sonora Remote in every text, though the title of its sheet
-  is Devices. `OwnAccount.remote` is false without an account and while the listener has it off. Then the menu of the full
-  player stands beside the heart under the large cover too, since the button in the other corner is gone.
+  is Devices. `OwnAccount.remote` is false without an account and while the listener has it off. The button of
+  the devices stays in the full player either way, since its sheet also leads to the outputs of the phone.
 - `AccountStep` offers the Sonora account once, after the very first service. Whoever has been on Home before never sees
   it, which the setting `onboarded` keeps.
 - The Sonora account (`OwnAccount`) stands apart from the services. While another of its devices is the chosen one, the

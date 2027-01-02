@@ -174,8 +174,8 @@ struct StagePose {
         let across = PlayerLayout.cornerArt + 13
         large = (CGPoint(x: across * corner, y: middle - layout.title - half), 1 - segment(corner, 0, 0.3))
         small = (CGPoint(x: across * (corner - 1), y: middle - layout.cornerCover.midY), segment(corner, 0.65, 1))
-        aids = CGPoint(x: -PlayerLayout.aid * (layout.paired ? 1 : corner), y: middle)
-        menu = layout.paired ? 1 : small.light
+        aids = CGPoint(x: -PlayerLayout.aid * corner, y: middle)
+        menu = small.light
         lyrics = (Self.light(numbers[.lyrics]), 18 * (1 - numbers[.lyrics]))
         queue = (Self.light(numbers[.queue]), 18 * (1 - numbers[.queue]))
         comments = (Self.light(numbers[.comments]), 18 * (1 - numbers[.comments]))

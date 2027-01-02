@@ -19,7 +19,7 @@ struct Stage: View {
             app: app,
             facts: StageFacts(
                 song: player.track?.key, picture: player.artwork, palette: player.palette, tab: shell.tab, mode: shell.mode,
-                look: shell.look, remote: app.own.remote, away: player.away != nil, style: Appearance.shared.style,
+                look: shell.look, away: player.away != nil, style: Appearance.shared.style,
                 tones: Appearance.shared.tones, covering: shell.covering, travelling: shell.travelling),
             outside: Outside(phase: phase, type: type, weight: weight, contrast: contrast, still: still)
         )
@@ -41,9 +41,7 @@ private struct StageFacts: Equatable {
     let tab: TabID
     let mode: PlayerMode
     let look: BarLook
-    /// Whether the player has the button of Sonora Remote.
-    let remote: Bool
-    /// Whether another device has the music, which gives the bar that button too.
+    /// Whether another device has the music, which gives the bar the button of the devices.
     let away: Bool
     let style: UIUserInterfaceStyle
     let tones: Tones
@@ -243,7 +241,6 @@ final class StageController: UIViewController {
         facts = next
         if last?.song != next.song || last?.picture !== next.picture { stage.cover.turn.refresh() }
         stage.look = next.look
-        stage.paired = !next.remote
         if last?.style != next.style || last?.tones != next.tones { stage.dress(next.style, in: next.tones) }
         shell.seat(song: next.song != nil, still: last == nil)
         shell.lend(away: next.away, still: last == nil)
@@ -504,8 +501,6 @@ final class StageView: UIView, StageDrawer {
     private var pans: [StagePan] = []
 
     var look = BarLook.together { didSet { if look != oldValue { pour() } } }
-    /// Whether the menu stands beside the heart in every mode.
-    var paired = false { didSet { if paired != oldValue { setNeedsLayout() } } }
 
     private var layout: PlayerLayout?
     /// What the player showed when it last stood open, or nil while it is closed.
@@ -736,7 +731,7 @@ final class StageView: UIView, StageDrawer {
     override func layoutSubviews() {
         super.layoutSubviews()
         let next = PlayerLayout(
-            size: bounds.size, safeTop: safeAreaInsets.top, safeBottom: safeAreaInsets.bottom, look: look, paired: paired)
+            size: bounds.size, safeTop: safeAreaInsets.top, safeBottom: safeAreaInsets.bottom, look: look)
         guard next.size.width > 0, next != layout else { return }
         layout = next
         fitted(next)
@@ -1171,7 +1166,7 @@ final class StageView: UIView, StageDrawer {
         for view in [source, corners] { view.accessibilityElementsHidden = mode != .cover }
         large.accessibilityElementsHidden = mode != .cover
         small.accessibilityElementsHidden = mode == .cover
-        aids.accessibilityElementsHidden = mode == .cover && !paired
+        aids.accessibilityElementsHidden = mode == .cover
         lyrics.accessibilityElementsHidden = mode != .lyrics
         queue.accessibilityElementsHidden = mode != .queue
         for view in [comments, wave] { view.accessibilityElementsHidden = mode != .comments }
@@ -1180,7 +1175,7 @@ final class StageView: UIView, StageDrawer {
         queue.isUserInteractionEnabled = mode == .queue
         comments.isUserInteractionEnabled = mode == .comments
         for view in [source, corners] { view.isUserInteractionEnabled = mode == .cover }
-        aids.isUserInteractionEnabled = mode != .cover || paired
+        aids.isUserInteractionEnabled = mode != .cover
     }
 
     /// Finds what a finger is on. The layers of a moving player are where it goes, so a finger on its
@@ -1698,7 +1693,7 @@ private struct BarDevices: View {
     @Environment(Player.self) private var player
 
     var body: some View {
-        RemoteButton(tint: player.palette.accent).frame(height: 44)
+        DevicesButton(tint: player.palette.accent).frame(height: 44)
     }
 }
 
