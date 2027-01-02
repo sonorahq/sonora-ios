@@ -239,6 +239,10 @@ and run `scripts/core --pin <commit>` here with the full commit it built. Move t
 - `scripts/appstore` signs the build for App Store Connect, where Apple notarizes it for AltStore PAL. The workflow
   `release` runs it for a tag, or with `gh workflow run release.yml -f upload=true`. Nothing is submitted for review
   by itself. Each bundle has its own `PrivacyInfo.xcprivacy`, which has to name every API Apple wants a reason for.
+- `scripts/sources` writes the sources of AltStore and SideStore, and the workflow `sources` publishes them on GitHub Pages
+  after every release. Never move their addresses, since everybody who added one would have to add it again. The texts are in
+  `altstore/source.json`, and `altstore/pal.json` lists what Apple notarized. The stores refuse an app whose permissions are
+  not in its source, so a new entitlement has to be in `App/group.entitlements` too.
 - To try a change to the core before it has a build, set `SONORA_CORE` to a checkout of sonora-core.
   `scripts/build` then compiles that one, which takes clang, `llvm-ar`, rustup and its target `aarch64-apple-ios-sim`
   or `aarch64-apple-ios`.

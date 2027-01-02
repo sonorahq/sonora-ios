@@ -1,0 +1,49 @@
+name: sources
+
+# Publishes the sources for AltStore and SideStore on GitHub Pages, anew with every release that is published, edited or
+# taken back. What they say beside the releases is in altstore/.
+on:
+  release:
+    types: [published, edited, unpublished, deleted]
+  push:
+    branches: [main]
+    paths: ["altstore/**", "scripts/sources", ".github/screenshots/**", ".github/workflows/sources.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: sources
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    name: pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # A release starts this at its tag, and the sources are written by what is on main.
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/sources build/sources
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/sources
+
+      - uses: actions/deploy-pages@v5
+        id: deploy

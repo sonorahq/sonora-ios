@@ -53,10 +53,16 @@ Stream from your favorite services and your own server in one **native** app.
 
 Sonora needs an iPhone with iOS 18 or later.
 
-Download the IPA from the [latest release](https://github.com/sonorahq/sonora-ios/releases/latest) and install it with
-[AltStore](https://altstore.io) or [SideStore](https://sidestore.io), which sign it with your Apple ID. With a free Apple ID
-the signature expires after 7 days, so refresh the app before then. If you are asked about app extensions during the
-installation, keep them. They contain the widgets.
+Add this source to [AltStore Classic](https://altstore.io) or [SideStore](https://sidestore.io) and install Sonora from it.
+New versions then appear there as updates.
+
+```
+https://sonorahq.github.io/sonora-ios/classic.json
+```
+
+You can also download the IPA from the [latest release](https://github.com/sonorahq/sonora-ios/releases/latest) and open it in
+either app. Both sign Sonora with your Apple ID. With a free Apple ID the signature expires after 7 days, so refresh the app
+before then. If you are asked about app extensions during the installation, keep them. They contain the widgets.
 
 ## Privacy
 

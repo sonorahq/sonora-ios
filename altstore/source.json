@@ -1,0 +1,23 @@
+{
+  "name": "Sonora",
+  "subtitle": "A native music streaming client.",
+  "description": "The official source of Sonora for iOS.",
+  "iconURL": "icon.png",
+  "website": "https://github.com/sonorahq/sonora-ios",
+  "tintColor": "#8F7CFF",
+  "featuredApps": ["org.sonorahq.sonora"],
+  "apps": [
+    {
+      "name": "Sonora",
+      "bundleIdentifier": "org.sonorahq.sonora",
+      "developerName": "Sonora Contributors",
+      "subtitle": "A native music streaming client.",
+      "localizedDescription": "Sonora is a free and open source music client. Stream from your favorite services and your own server in one native app, with lyrics, downloads and widgets.\n\nSonora is an unofficial client and is not affiliated with any of the services it supports. Services that need a subscription still need one in Sonora.",
+      "iconURL": "icon.png",
+      "tintColor": "#8F7CFF",
+      "category": "entertainment",
+      "screenshots": ["lyrics.png", "album.png", "artist.png"]
+    }
+  ],
+  "news": []
+}

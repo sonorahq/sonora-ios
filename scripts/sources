@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Writes the sources through which AltStore and SideStore install the app and find its updates.
+
+usage: scripts/sources FOLDER
+
+FOLDER takes the files that the workflow `sources` publishes on GitHub Pages:
+
+    classic.json   for AltStore Classic and SideStore, with every published release that has an IPA
+    pal.json       for AltStore PAL, once altstore/pal.json lists a version
+
+Both start from altstore/source.json, which names its pictures by file. The stores refuse an IPA whose version, size or
+permissions differ from its source. Those are therefore read from the release and from the files of its tag, so the
+checkout needs its tags. `gh` has to be signed in.
+"""
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPOSITORY = os.environ.get("GITHUB_REPOSITORY", "sonorahq/sonora-ios")
+PAGES = "https://{}.github.io/{}".format(*REPOSITORY.split("/"))
+PICTURES = {"icon.png": ROOT / "App/AppIcon/AppIcon-1024.png"} | {
+    path.name: path for path in (ROOT / ".github/screenshots").glob("*.png")
+}
+
+
+def output(*command):
+    done = subprocess.run(command, capture_output=True, cwd=ROOT)
+    if done.returncode:
+        sys.exit(f"scripts/sources: {' '.join(command)} failed\n{done.stderr.decode()}")
+    return done.stdout
+
+
+def tagged(tag, path):
+    """A property list as it was in the release."""
+    return plistlib.loads(output("git", "show", f"refs/tags/{tag}:{path}"))
+
+
+def plain(notes):
+    """Release notes without their Markdown, which the stores show as it is written. Lists stay lists."""
+    notes = notes.replace("\r\n", "\n")
+    notes = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", notes)
+    notes = re.sub(r"^#+ *|\*\*|`", "", notes, flags=re.M)
+    return re.sub(r"^\* ", "- ", notes, flags=re.M).strip()
+
+
+def releases():
+    """The published releases that have an IPA, each with its IPA, and the newest version first."""
+    pages = json.loads(output("gh", "api", "--paginate", "--slurp", f"repos/{REPOSITORY}/releases"))
+    found = []
+    for release in (release for page in pages for release in page):
+        ipa = next((asset for asset in release["assets"] if asset["name"].endswith(".ipa")), None)
+        if ipa and not release["draft"] and not release["prerelease"]:
+            found.append((release, ipa))
+    return sorted(found, key=lambda pair: [int(part) for part in re.findall(r"\d+", pair[0]["tag_name"])], reverse=True)
+
+
+def classic():
+    """The versions for AltStore Classic and SideStore, with every permission that any of them has."""
+    versions, entitlements, privacy = [], set(), {}
+    for release, ipa in releases():
+        tag = release["tag_name"]
+        info = tagged(tag, "App/Info.plist")
+        entitlements |= tagged(tag, "App/group.entitlements").keys()
+        privacy = {key: text for key, text in info.items() if key.endswith("UsageDescription")} | privacy
+        versions.append({
+            "version": info["CFBundleShortVersionString"],
+            "buildVersion": info["CFBundleVersion"],
+            "marketingVersion": info["CFBundleShortVersionString"],
+            "date": release["published_at"],
+            "localizedDescription": plain(release["body"] or ""),
+            "downloadURL": ipa["browser_download_url"],
+            "size": ipa["size"],
+            "sha256": ipa["digest"].removeprefix("sha256:"),
+            "minOSVersion": info["MinimumOSVersion"],
+        })
+    return {"versions": versions, "appPermissions": {"entitlements": sorted(entitlements), "privacy": privacy}}
+
+
+def write(path, listing):
+    """Writes the common source with what `listing` adds to its app, and the pictures with their full address."""
+    source = json.loads((ROOT / "altstore/source.json").read_text(encoding="utf-8"))
+    app = source["apps"][0]
+    app |= listing
+    for holder in (source, app):
+        holder["iconURL"] = f"{PAGES}/{holder['iconURL']}"
+    for name in app["screenshots"]:
+        shutil.copy(PICTURES[name], path.parent / name)
+    shutil.copy(PICTURES["icon.png"], path.parent / "icon.png")
+    app["screenshots"] = [f"{PAGES}/{name}" for name in app["screenshots"]]
+    path.write_text(json.dumps(source, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__.strip())
+    folder = Path(sys.argv[1])
+    folder.mkdir(parents=True, exist_ok=True)
+    listing = classic()
+    if not listing["versions"]:
+        sys.exit("scripts/sources: no published release has an IPA")
+    write(folder / "classic.json", listing)
+    pal = json.loads((ROOT / "altstore/pal.json").read_text(encoding="utf-8"))
+    if pal["versions"]:
+        write(folder / "pal.json", pal)
+
+
+main()
