@@ -25,15 +25,8 @@ struct AboutPage: View {
             }
             Section {
                 LinkRow(title: Words.settingsLicense, value: "GPL-3.0 or later", route: .notice(.sonora))
-                Button {
-                    if let page = URL(string: "https://github.com/sonorahq/sonora-ios") { openURL(page) }
-                } label: {
-                    LabeledContent(Words.settingsSource) {
-                        Icon("square-arrow-out-up-right", size: 17).foregroundStyle(Theme.faint)
-                    }
-                }
-                .painted()
-                .accessibilityAddTraits(.isLink)
+                webRow(Words.settingsSource, to: "https://github.com/sonorahq/sonora-ios")
+                webRow(Words.settingsPrivacy, to: "https://github.com/sonorahq/sonora/blob/main/docs/PRIVACY.md")
             }
             Section {
                 ForEach(SheetRoute.Notice.allCases.dropFirst(), id: \.self) { notice in
@@ -50,6 +43,19 @@ struct AboutPage: View {
             }
         }
         .sheet(item: $log) { ShareSheet(file: $0.url).presentationDetents([.medium, .large]).ignoresSafeArea() }
+    }
+
+    /// A row that opens a web page in the browser.
+    private func webRow(_ title: String, to address: String) -> some View {
+        Button {
+            if let page = URL(string: address) { openURL(page) }
+        } label: {
+            LabeledContent(title) {
+                Icon("square-arrow-out-up-right", size: 17).foregroundStyle(Theme.faint)
+            }
+        }
+        .painted()
+        .accessibilityAddTraits(.isLink)
     }
 
     private var version: String {

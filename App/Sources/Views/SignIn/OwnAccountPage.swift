@@ -57,15 +57,7 @@ private struct Standing: View {
             RowName(title: Words.navHistory, icon: "rotate-ccw-clock", detail: account.sync.words)
                 .accessibilityElement(children: .combine)
             if let page = URL(string: account.page), page.scheme != nil {
-                Button { openURL(page) } label: {
-                    HStack(spacing: 8) {
-                        RowName(title: Words.settingsAccountProfile, icon: "info")
-                        Spacer(minLength: 0)
-                        Icon("square-arrow-out-up-right", size: 17).foregroundStyle(Theme.faint)
-                    }
-                }
-                .painted()
-                .accessibilityAddTraits(.isLink)
+                webRow(to: page) { RowName(title: Words.settingsAccountProfile, icon: "info") }
             }
         }
         Section {
@@ -80,7 +72,24 @@ private struct Standing: View {
                 } message: {
                     Text(Words.accountLeaveDetail)
                 }
+            if let page = account.deletion {
+                webRow(to: page) { Text(Words.accountDelete).foregroundStyle(.red) }
+            }
         }
+    }
+
+    /// A row that opens a page of the account's server in the browser.
+    private func webRow(to page: URL, @ViewBuilder name: () -> some View) -> some View {
+        let name = name()
+        return Button { openURL(page) } label: {
+            HStack(spacing: 8) {
+                name
+                Spacer(minLength: 0)
+                Icon("square-arrow-out-up-right", size: 17).foregroundStyle(Theme.faint)
+            }
+        }
+        .painted()
+        .accessibilityAddTraits(.isLink)
     }
 }
 
@@ -175,6 +184,15 @@ private struct Lead: View {
 }
 
 @MainActor private func hint(_ text: String) -> Text { Text(text).foregroundStyle(Theme.muted) }
+
+extension SonoraAccount {
+    /// Where the listener deletes the account, on the server that holds it. The profile's address is the server's
+    /// with the name at its end.
+    fileprivate var deletion: URL? {
+        guard let profile = URL(string: page), profile.scheme != nil else { return nil }
+        return profile.deletingLastPathComponent().appending(path: "settings/account")
+    }
+}
 
 extension HistorySync {
     fileprivate var words: String {
