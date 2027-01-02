@@ -20,6 +20,13 @@ final class SystemMedia {
     private static let frames: (seen: Double, resting: Double) = (2048, 4096)
     private var artwork: (url: String, image: UIImage)?
     private var artworkTask: Task<Void, Never>?
+    /// The animated artwork the lock screen was given for the cover it is named by. It is kept so
+    /// that the system hands out the same instance for as long as the cover does not change, and
+    /// let go the moment another song or none is on.
+    private var animated: (id: String, value: AnyObject)?
+    /// The key of the song on the lock screen, so that a picture which arrives for an older song is
+    /// not put on the newer one.
+    private var showing: String?
 
     /// Hooks the system's transport buttons and interruptions up to `player`.
     func attach(_ player: Player) {
@@ -177,10 +184,13 @@ final class SystemMedia {
         guard let track = player.track, player.away == nil else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             artworkTask?.cancel()
+            animated = nil
+            showing = nil
             updateButtons(player)
             releaseSoon()
             return
         }
+        showing = track.key
         let cover = player.large(track)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.name,
@@ -192,6 +202,11 @@ final class SystemMedia {
         ]
         if let artwork, artwork.url == cover {
             info[MPMediaItemPropertyArtwork] = Self.item(artwork.image)
+            if let moving = animatedArtwork(track: track, original: player.movingOriginal(track), still: artwork.image) {
+                info[moving.key] = moving.value
+            }
+        } else {
+            animated = nil
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
 
@@ -202,7 +217,7 @@ final class SystemMedia {
 
         if resting { fitPieces() }
         if artworkChanged || artwork?.url != cover {
-            loadArtwork(cover)
+            loadArtwork(cover, track: track, of: player)
         }
     }
 
@@ -249,19 +264,66 @@ final class SystemMedia {
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private func loadArtwork(_ cover: String?) {
+    private func loadArtwork(_ cover: String?, track: Track, of player: Player) {
         artworkTask?.cancel()
         guard let cover else {
             artwork = nil
+            animated = nil
             return
         }
+        let key = track.key
         artworkTask = Task {
             guard let image = await ImageStore.shared.image(for: cover), !Task.isCancelled else { return }
             artwork = (cover, image)
-            guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
+            // A picture for a song that has gone by is kept but not shown.
+            guard showing == key, var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
             info[MPMediaItemPropertyArtwork] = Self.item(image)
+            if let moving = animatedArtwork(track: track, original: player.movingOriginal(track), still: image) {
+                info[moving.key] = moving.value
+            }
             MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         }
+    }
+
+    /// The animated artwork for the lock screen, where the system shows one and the song is a
+    /// Subsonic one whose cover has an original behind its sized copy. It is made in the shape of
+    /// whichever key the system supports and comes back with that key. The system asks the artwork
+    /// for its preview and its movie only where it displays them, so nothing is fetched here. A
+    /// song whose cover has not changed gets the very instance it was given before.
+    private func animatedArtwork(track: Track, original: String?, still: UIImage) -> (key: String, value: AnyObject)? {
+        guard #available(iOS 26.0, *), CoverMotion.isSubsonic(track.provider), let original else {
+            animated = nil
+            return nil
+        }
+        // Each iOS takes the shapes it names, and only artwork of a key's own shape. The 1×1 key
+        // takes a square; the 3×4 key takes a picture three units wide for every four high.
+        let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+        let key: String
+        let shape: CoverVideo.Shape
+        if keys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) {
+            key = MPNowPlayingInfoProperty1x1AnimatedArtwork
+            shape = .square
+        } else if keys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork) {
+            key = MPNowPlayingInfoProperty3x4AnimatedArtwork
+            shape = .tall
+        } else {
+            animated = nil
+            return nil
+        }
+        // The name is the cover's address without whatever signs the listener in, so a new token
+        // does not read as a new cover. The shape is part of it, since each key takes its own.
+        let id = coverKey(address: original) + shape.suffix
+        if let animated, animated.id == id { return (key, animated.value) }
+        let preview = CoverMotion.fitted(still, ratio: shape.ratio)
+        let artwork = MPMediaItemAnimatedArtwork(
+            artworkID: id,
+            previewImageRequestHandler: { _ in preview },
+            videoAssetFileURLRequestHandler: { _ in
+                await CoverVideo.shared.file(for: original, shape: shape)
+            }
+        )
+        animated = (id, artwork)
+        return (key, artwork)
     }
 
     /// The system asks for the picture on a queue of its own, so nothing here belongs to an actor.

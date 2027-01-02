@@ -59,11 +59,16 @@ struct DetailPage<Content: View>: View {
     @State private var light: PageLight?
     /// Whether the page has come to rest once, after which it takes its large cover and its light.
     @State private var rested = false
+    /// Whether the picture has scrolled away under the header, which keeps its frames still.
+    @State private var heroGone = false
+
+    /// The account the page belongs to, which says whether its cover may move.
+    private var account: String? { provider ?? saved?.provider ?? tracks.first?.provider }
 
     /// The page as its menu takes it.
     private var page: PageRef? {
         guard let kind = origin?.kind.item, let origin else { return nil }
-        guard let provider = provider ?? saved?.provider ?? tracks.first?.provider else { return nil }
+        guard let provider = account else { return nil }
         return PageRef(kind: kind, provider: provider, id: origin.id, name: origin.name, cover: cover)
     }
 
@@ -76,7 +81,7 @@ struct DetailPage<Content: View>: View {
     private var folds: CGFloat { side + 28 }
     /// The cover at the size the top of the page wants.
     private var large: String? {
-        cover.map { app.core?.coverLarge(provider: provider ?? saved?.provider ?? tracks.first?.provider ?? "", cover: $0) ?? $0 }
+        cover.map { app.core?.coverLarge(provider: account ?? "", cover: $0) ?? $0 }
     }
 
     /// The cover at the size a list shows it, which the light is taken from. It is in memory when the
@@ -104,6 +109,9 @@ struct DetailPage<Content: View>: View {
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
             offset.y = y
+        }
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > folds + 22 } action: { _, gone in
+            heroGone = gone
         }
         .page()
         .environment(\.growsRows, true)
@@ -149,7 +157,9 @@ struct DetailPage<Content: View>: View {
         let places = Fold.places(from: style, credited: maker != nil, at: typeSize)
         return VStack(spacing: 0) {
             Cover(
-                address: ready ? large : opened ?? cover, stand: opened ?? cover, radius: Radius.hero, icon: artist ? "user-round" : origin?.kind == .playlist ? "list-music" : "music", round: artist
+                address: ready ? large : opened ?? cover, stand: opened ?? cover, radius: Radius.hero, icon: artist ? "user-round" : origin?.kind == .playlist ? "list-music" : "music", round: artist,
+                // Only a Subsonic account's cover moves, and only while it is in sight on a page at rest.
+                moves: rested && !heroGone && CoverMotion.isSubsonic(account)
             )
                 .frame(width: side, height: side)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(CardSpace.page)) } action: { place in

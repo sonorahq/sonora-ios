@@ -18,7 +18,8 @@ struct Stage: View {
         StageHost(
             app: app,
             facts: StageFacts(
-                song: player.track?.key, picture: player.artwork, palette: player.palette, tab: shell.tab, mode: shell.mode,
+                song: player.track?.key, picture: player.artwork, film: player.movingOriginal(player.track),
+                palette: player.palette, tab: shell.tab, mode: shell.mode,
                 look: shell.look, remote: app.own.remote, away: player.away != nil, style: Appearance.shared.style,
                 tones: Appearance.shared.tones, covering: shell.covering, travelling: shell.travelling),
             outside: Outside(phase: phase, type: type, weight: weight, contrast: contrast, still: still)
@@ -37,6 +38,8 @@ struct Stage: View {
 private struct StageFacts: Equatable {
     let song: String?
     let picture: UIImage?
+    /// The original that holds the frames behind the playing cover, once it is known.
+    let film: String?
     let palette: Palette
     let tab: TabID
     let mode: PlayerMode
@@ -241,7 +244,9 @@ final class StageController: UIViewController {
         let last = facts
         guard next != last else { return }
         facts = next
-        if last?.song != next.song || last?.picture !== next.picture { stage.cover.turn.refresh() }
+        if last?.song != next.song || last?.picture !== next.picture || last?.film != next.film {
+            stage.cover.turn.refresh()
+        }
         stage.look = next.look
         stage.paired = !next.remote
         if last?.style != next.style || last?.tones != next.tones { stage.dress(next.style, in: next.tones) }
@@ -906,6 +911,8 @@ final class StageView: UIView, StageDrawer {
     private static func boxed(_ path: CGPath) -> NSObject { unsafeBitCast(path, to: NSObject.self) }
 
     func place(_ numbers: StageNumbers) {
+        // Wherever the stage comes to rest, the playing cover is told whether it may move now.
+        cover.refresh()
         if yields([numbers], from: 0, rate: 1) { return }
         settled = numbers
         fitNames()
@@ -1135,6 +1142,8 @@ final class StageView: UIView, StageDrawer {
             flatten(false)
             stand(covering ? mode : nil)
         }
+        // Only the open player's own cover moves, and only once it has come to rest in the middle.
+        cover.refresh()
         let (place, apart) = (CGFloat(resident.rawValue), CGFloat(tab == .search ? 1 : 0))
         if still {
             shell.motion.set(.lens, to: place)

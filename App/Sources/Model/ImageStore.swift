@@ -131,6 +131,25 @@ actor ImageStore {
         }
     }
 
+    /// The bytes at `address` itself, from the disk or from the web, in that order. A cover that may
+    /// move asks for its original this way: its frames are all in that file, which is not a picture to
+    /// draw as it is. What came from the web is written down even when nobody waits for it any longer,
+    /// so a song that comes back does not ask again. Nil when the address is no web address, the bytes
+    /// do not come, or they are not a picture small enough to read.
+    func bytes(for address: String?) async -> Data? {
+        guard let address, let url = URL(string: address), url.scheme?.hasPrefix("http") == true,
+            let key = URL(string: coverKey(address: address))
+        else { return nil }
+        let request = URLRequest(url: key)
+        if let held = disk.cachedResponse(for: request), PictureData.reads(held.data) { return held.data }
+        guard let data = await line.data(at: url), PictureData.reads(data) else { return nil }
+        let headers = ["Cache-Control": "max-age=31536000"]
+        if let answer = HTTPURLResponse(url: key, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) {
+            disk.storeCachedResponse(CachedURLResponse(response: answer, data: data), for: request)
+        }
+        return Task.isCancelled ? nil : data
+    }
+
     /// The colours and the light of the cover at `address`, read once and kept.
     func light(of address: String?) async -> Light? {
         guard let address else { return nil }

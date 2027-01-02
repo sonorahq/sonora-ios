@@ -130,6 +130,12 @@ final class Player {
     private(set) var look: LyricsPreferences
     /// The large cover of every album looked up so far, by the address of its small one.
     private var larges: [String: String] = [:]
+    /// The original behind a Subsonic track's cover that may hold a cover's moving frames, by the
+    /// address of its small one. A server files a song's own cover and its album's as different
+    /// pictures, and the album's is the one that carries the animation.
+    private var movingOriginals: [String: String] = [:]
+    /// The small covers whose moving original has been looked for, found or not.
+    @ObservationIgnored private var movingLooked = Set<String>()
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var lyricsTask: Task<Void, Never>?
 
@@ -339,10 +345,47 @@ final class Player {
 
     /// The same address, looked up on the track's album where the small one does not tell it.
     private func largest(_ track: Track) async -> String? {
-        guard let core, let cover = track.cover, larges[cover] == nil else { return large(track) }
-        let found = try? await core.songCover(provider: track.provider, cover: cover, albumId: track.albumId)
-        if let found { larges[cover] = found }
+        if let core, let cover = track.cover {
+            if larges[cover] == nil {
+                let found = try? await core.songCover(provider: track.provider, cover: cover, albumId: track.albumId)
+                if let found { larges[cover] = found }
+            }
+            await findMoving(track)
+        }
         return large(track)
+    }
+
+    /// The original behind a Subsonic track's cover that moves, where one is known: the album's
+    /// own cover original once it has been looked for, else the track's own original until then.
+    func movingOriginal(_ track: Track?) -> String? {
+        guard let track, CoverMotion.isSubsonic(track.provider), let cover = track.cover else { return nil }
+        return movingOriginals[cover] ?? CoverMotion.original(large(track))
+    }
+
+    /// Looks for the original that holds the frames behind a Subsonic track's cover, once for each
+    /// cover. The album's own cover is asked for first: a server keeps the animated picture behind
+    /// the album's cover, while a song's own cover is often another, still picture of the same art.
+    /// The track's own original stands in where the album has none.
+    private func findMoving(_ track: Track) async {
+        guard let core, CoverMotion.isSubsonic(track.provider), let cover = track.cover,
+            !movingLooked.contains(cover)
+        else { return }
+        movingLooked.insert(cover)
+        let own = CoverMotion.original(large(track))
+        var found = own
+        if let albumId = track.albumId, !albumId.isEmpty,
+            let album = try? await core.album(provider: track.provider, id: albumId).album,
+            let original = CoverMotion.original(album.cover)
+        {
+            found = original
+        }
+        guard let found else { return }
+        movingOriginals[cover] = found
+        // The lock screen and the open player's cover are told again now that the right original
+        // is known, where the song looked up is still the one on.
+        if let playing = self.track, Track.same(playing, track) {
+            system.update(self, artworkChanged: false)
+        }
     }
 
     func progress(positionMs: UInt64, durationMs: UInt64) {

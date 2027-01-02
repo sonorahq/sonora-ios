@@ -20,10 +20,12 @@ final class CoverView: UIView {
 
     private(set) lazy var turn: SongTurn = SongTurn(
         .slide, motion: shell.motion, player: player, width: { [weak self] in self?.width ?? 1 },
-        seen: { [weak self] in self?.turns ?? false }, draw: { [weak self] in self?.show(fading: $0) })
+        seen: { [weak self] in self?.atRest ?? false }, draw: { [weak self] in self?.show(fading: $0) })
 
-    /// Whether the covers turn, which they do nowhere but in the middle of the open player.
-    private var turns: Bool {
+    /// Whether the open player has come to rest in the middle with its cover in sight, which is
+    /// when the covers turn and the playing one's frames may move. Read from the stage's numbers,
+    /// as the turn reads them, so that no notice of a journey's end is waited for.
+    private var atRest: Bool {
         let motion = shell.motion
         return motion.now(.open) > 0.98 && motion.goal(.open) == 1 && motion.now(.corner) < 0.02
             && motion.goal(.corner) == 0 && window != nil
@@ -71,13 +73,30 @@ final class CoverView: UIView {
         }
     }
 
+    /// Brings the playing cover in line with where the player stands now. Its frames play only while
+    /// the player has come to rest in the middle with this song on it; the neighbours that turn in
+    /// beside it and the cover in the closed bar keep their still. The stage calls this whenever it
+    /// is placed or shown, so a cover that comes to rest late is still told.
+    func refresh() {
+        show(fading: false)
+    }
+
     private func show(fading: Bool) {
         let track = turn.middle
         let playing = Track.same(track, player.track)
+        let moving = atRest && playing
         // Nobody sees it change while the bar shows covers of its own.
-        middle.show(track, of: player, image: playing ? player.artwork : nil, fading: fading && !isHidden)
+        middle.show(
+            track, of: player, image: playing ? player.artwork : nil, fading: fading && !isHidden,
+            replacing: true, playing: moving)
         before.show(turn.hand?.before, of: player)
         after.show(turn.hand?.after, of: player)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // A cover that only now has a window can begin.
+        if window != nil { refresh() }
     }
 
     @objc private func tapped() {
@@ -86,12 +105,18 @@ final class CoverView: UIView {
 }
 
 /// One cover, its small picture until the large one is there, or a note for a song without any.
+/// Where it is the open player's own cover and a Subsonic original moves, its frames play over the
+/// still, which comes back when they stop.
 final class CoverSheet: UIView {
     let picture = UIImageView()
     private let note = UIImageView(image: IconBook.picture("music", size: 120))
     private var key: String?
     private var address: String?
     private var load: Task<Void, Never>?
+    /// The still drawn last, which comes back when the frames stop.
+    private var still: UIImage?
+    /// The frames of the original behind the still, where that one moves.
+    private let film = CoverFilm()
 
     init() {
         super.init(frame: .zero)
@@ -107,6 +132,8 @@ final class CoverSheet: UIView {
         note.tintColor = UIColor(Theme.faint)
         addSubview(picture)
         picture.addSubview(note)
+        film.picture = picture
+        film.onChange = { [weak self] moving in self?.settle(moving) }
         rim()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (sheet: CoverSheet, _) in
             sheet.rim()
@@ -129,11 +156,16 @@ final class CoverSheet: UIView {
     }
 
     /// Shows the cover of `track`, `image` where that is already here. Another song may fade in.
-    func show(_ track: Track?, of player: Player, image: UIImage? = nil, fading: Bool = false) {
+    /// `replacing` says this is the open player's own cover, the one that may move, and `playing`
+    /// that it is in sight and playing on this phone. Every other cover keeps its still.
+    func show(
+        _ track: Track?, of player: Player, image: UIImage? = nil, fading: Bool = false,
+        replacing: Bool = false, playing: Bool = false
+    ) {
         let store = ImageStore.shared
         let large = track.flatMap(player.large)
         let changes = key != track?.key
-        let ready = image ?? store.ready(large) ?? (address == large && !changes ? picture.image : nil)
+        let still = image ?? store.ready(large) ?? (address == large && !changes ? self.still : nil)
             ?? store.ready(track?.cover)
         if changes, fading, !isHidden, track != nil {
             let fade = CATransition()
@@ -143,7 +175,10 @@ final class CoverSheet: UIView {
         }
         key = track?.key
         isHidden = track == nil
-        draw(ready)
+        draw(still)
+        // The frames sit over the still and only when the open player shows them moving.
+        let original = replacing ? player.movingOriginal(track) : nil
+        film.play(original, visible: replacing && playing && window != nil)
         guard address != large || changes else { return }
         address = large
         load?.cancel()
@@ -154,10 +189,26 @@ final class CoverSheet: UIView {
         }
     }
 
+    /// Draws the still of the cover, under the frames where they move. The frames already on the
+    /// picture stay until they stop.
     private func draw(_ image: UIImage?) {
-        if picture.image !== image { picture.image = image }
-        picture.backgroundColor = image == nil ? UIColor(Theme.surface) : nil
-        note.isHidden = image != nil
+        still = image
+        picture.backgroundColor = image == nil && !film.moving ? UIColor(Theme.surface) : nil
+        note.isHidden = film.moving || image != nil
+        if !film.moving, picture.image !== image { picture.image = image }
+    }
+
+    /// Told when the frames have gone up over the still and when they stop. The still is put back
+    /// the moment they stop, so a cover that goes out of sight never keeps the last frame on show.
+    private func settle(_ moving: Bool) {
+        if moving {
+            picture.backgroundColor = nil
+            note.isHidden = true
+            return
+        }
+        if picture.image !== still { picture.image = still }
+        picture.backgroundColor = still == nil ? UIColor(Theme.surface) : nil
+        note.isHidden = still != nil
     }
 }
 
