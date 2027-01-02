@@ -23,6 +23,9 @@ REASONS = {
     "NSLocalNetworkUsageDescription": "reason-local-network",
     "NSAppleMusicUsageDescription": "reason-apple-music",
 }
+# The title of the intent in Intents.intentdefinition by its INIntentTitleID. App Store Connect asks for it in every
+# language of the app.
+INTENTS = {"G3J6fP": "common-play"}
 
 SWIFT = '''import Foundation
 
@@ -120,6 +123,8 @@ def main(folder):
         (path / "Localizable.stringsdict").write_text(f"{PLIST}{plurals}</dict>\n</plist>\n", encoding="utf-8")
         reasons = "".join(f'{name} = {quoted(messages[key].forms["other"][0])};\n' for name, key in REASONS.items())
         (path / "InfoPlist.strings").write_text(reasons, encoding="utf-8")
+        titles = "".join(f'{quoted(name)} = {quoted(messages[key].forms["other"][0])};\n' for name, key in INTENTS.items())
+        (path / "Intents.strings").write_text(titles, encoding="utf-8")
 
     plain = [key for key, message in english.items() if "-" in key and not message.count and not message.args()]
     named = "    /// The keys of the texts that need nothing filled in.\n    private static let named: Set<String> = [\n"
