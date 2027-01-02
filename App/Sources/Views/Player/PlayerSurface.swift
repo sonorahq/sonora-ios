@@ -109,8 +109,8 @@ struct PlayerHeading: View {
         let artistScale: CGFloat = beside ? 15 / 17 : 1
         let lines = beside ? PlayerLayout.lines.corner : PlayerLayout.lines.large
         // The first glyph begins 61 from the edge of the screen, and further in with each one more. Under the large
-        // cover there is the heart alone, unless the menu stands beside it there too.
-        let aids = (beside || props.layout.paired ? 1 : 0) + (likes ? 1 : 0)
+        // cover there is the heart alone.
+        let aids = (beside ? 1 : 0) + (likes ? 1 : 0)
         let taken = aids == 0 ? margin : 61 + PlayerLayout.aid * CGFloat(aids - 1) + Self.clear
         let room = props.layout.size.width - left - taken
         // Only the heading in sight runs, and only once the player rests.
@@ -151,20 +151,16 @@ struct PlayerHeading: View {
     }
 }
 
-/// The button of Sonora Remote and the menu in the corners over the large cover. Without Sonora Remote the menu is
-/// beside the heart and both corners stay empty.
+/// The button of the devices and the menu in the corners over the large cover.
 struct PlayerCorners: View {
-    @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
 
     var body: some View {
         HStack(spacing: 0) {
-            if app.own.remote {
-                RemoteButton(tint: player.away == nil ? Theme.title : player.sleeve.accent)
-                    .frame(width: PlayerLayout.aid, height: PlayerLayout.aid)
-                Spacer(minLength: 0)
-                if let track = player.track { MenuAid(track: track) }
-            }
+            DevicesButton(tint: player.away == nil ? Theme.title : player.sleeve.accent)
+                .frame(width: PlayerLayout.aid, height: PlayerLayout.aid)
+            Spacer(minLength: 0)
+            if let track = player.track { MenuAid(track: track) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .dynamicTypeSize(...largest)
@@ -200,8 +196,8 @@ struct PlayerHeart: View {
     }
 }
 
-/// The way to Sonora Remote, which takes the room it is given.
-struct RemoteButton: View {
+/// The way to the places the music can play, which takes the room it is given.
+struct DevicesButton: View {
     let tint: Color
 
     @Environment(AppModel.self) private var app
@@ -217,7 +213,7 @@ struct RemoteButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.8))
-        .accessibilityLabel(Words.sonoraRemote)
+        .accessibilityLabel(Words.devices)
         .accessibilityValue(player.away?.name ?? "")
     }
 }
@@ -470,20 +466,26 @@ private struct Scrubber: View {
     }
 }
 
-/// Names the other device the music plays on, between the times. The seek bar answers a finger on it.
+/// Names the other device the music plays on, between the times, and leads to the list of them.
 private struct AwayName: View {
     static let height: CGFloat = 26
 
+    @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
 
     var body: some View {
         if let away = player.away {
-            Text(Words.playingOn(name: away.name))
-                .type(.caption1Medium)
-                .foregroundStyle(player.sleeve.accent)
-                .fadesOut(Words.playingOn(name: away.name))
-                .frame(height: Self.height)
-                .allowsHitTesting(false)
+            Button {
+                app.sheet = .ownDevices
+            } label: {
+                Text(Words.playingOn(name: away.name))
+                    .type(.caption1Medium)
+                    .foregroundStyle(player.sleeve.accent)
+                    .fadesOut(Words.playingOn(name: away.name))
+                    .frame(height: Self.height)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
         }
     }
 }

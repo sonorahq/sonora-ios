@@ -24,7 +24,7 @@ struct QueuePane: View {
         .overlay(alignment: .top) { HeldSong(board: board) }
         .gesture(
             HoldPan(
-                allows: { board.grips(at: $0) }, began: { board.lift(at: $0) }, moved: { board.carry(to: $0) },
+                allows: { player.editsQueue && board.grips(at: $0) }, began: { board.lift(at: $0) }, moved: { board.carry(to: $0) },
                 ended: { if let move = board.drop() { player.moveUpcoming(from: move.from, toGap: move.gap) } },
                 cancelled: { board.cancel() })
         )
@@ -102,7 +102,8 @@ private struct QueueList: View {
 
     private func row(_ song: Queued, at index: Int) -> some View {
         QueueRow(
-            song: song, index: index, last: index + 1 == board.queue.upcoming.count, gutter: QueueBoard.gutter,
+            song: song, index: index, last: index + 1 == board.queue.upcoming.count, edits: player.editsQueue,
+            gutter: QueueBoard.gutter,
             play: { jump(to: song) }
         )
         .equatable()
@@ -119,7 +120,7 @@ private struct QueueList: View {
                 }
             }
             Spacer()
-            if reason == board.queue.upcoming.first?.reason {
+            if player.editsQueue, reason == board.queue.upcoming.first?.reason {
                 Button {
                     Haptic.tap()
                     player.clearUpcoming()
@@ -263,7 +264,7 @@ private struct Removal: ViewModifier {
                     player.remove(song)
                 }
             ],
-            gutter: QueueBoard.gutter, enabled: board.held?.song.uid != song.uid, closes: false)
+            gutter: QueueBoard.gutter, enabled: player.editsQueue && board.held?.song.uid != song.uid, closes: false)
     }
 }
 
@@ -301,8 +302,7 @@ private struct QueueFace: View {
 
     var body: some View {
         RowBody(
-            title: song.track.name, detail: song.track.artists, cover: song.track.cover,
-            explicit: song.track.explicit, gutter: gutter
+            title: song.track.name, detail: song.detail, cover: song.track.cover, explicit: song.track.explicit, gutter: gutter
         ) {
             Color.clear.frame(width: 22)
         }
@@ -329,11 +329,14 @@ private struct QueueRow: View, Equatable {
     let song: Queued
     let index: Int
     let last: Bool
+    /// Whether it can be moved and taken out.
+    let edits: Bool
     let gutter: CGFloat
     let play: () -> Void
 
     nonisolated static func == (one: QueueRow, other: QueueRow) -> Bool {
         one.song == other.song && one.index == other.index && one.last == other.last
+            && one.edits == other.edits
     }
 
     @Environment(Player.self) private var player
@@ -371,23 +374,25 @@ private struct QueueRow: View, Equatable {
         .buttonStyle(Style(press: pressed))
         .accessibilityActions {
             // VoiceOver cannot hold the handle.
-            if index > 0 { Button(Words.moveUp) { player.moveUpcoming(from: index, toGap: index - 1) } }
-            if !last { Button(Words.moveDown) { player.moveUpcoming(from: index, toGap: index + 2) } }
+            if edits, index > 0 { Button(Words.moveUp) { player.moveUpcoming(from: index, toGap: index - 1) } }
+            if edits, !last { Button(Words.moveDown) { player.moveUpcoming(from: index, toGap: index + 2) } }
         }
         .modifier(LiftedMenu(row: RowGround(gutter: gutter)) {
             TrackActions(track: song.track)
-            Button(role: .destructive) {
-                player.remove(song)
-            } label: {
-                Label(Words.menuRemoveFromQueue, icon: "x")
+            if edits {
+                Button(role: .destructive) {
+                    player.remove(song)
+                } label: {
+                    Label(Words.menuRemoveFromQueue, icon: "x")
+                }
+                .tint(.red)
             }
-            .tint(.red)
         } face: {
             QueueFace(song: song, gutter: gutter)
         })
         .overlay(alignment: .trailing) {
             // It takes the finger from the button, so a tap on the dots plays nothing.
-            Grip(gutter: gutter).onTapGesture {}
+            if edits { Grip(gutter: gutter).onTapGesture {} }
         }
     }
 }
@@ -434,5 +439,13 @@ private struct AutoplayRow: View {
     private func state(_ on: Bool) -> String {
         if on, player.playback.repeat == .all { return Words.paused }
         return on ? Words.on : Words.settingsSleepOff
+    }
+}
+
+extension Queued {
+    /// Who plays the song, and who added it where that was somebody in a Jam.
+    fileprivate var detail: String {
+        [track.artists.isEmpty ? nil : track.artists, addedBy.map { Words.queueAddedBy(name: $0) }].compactMap { $0 }
+            .joined(separator: " · ")
     }
 }

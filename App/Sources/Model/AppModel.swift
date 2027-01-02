@@ -38,6 +38,8 @@ final class AppModel {
     let player: Player
     let downloads: Downloads
     let listening: Sessions
+    /// The Jam of the Spotify account.
+    let jams: Jams
     let suggestions: Suggestions
     /// The listener's own account with Sonora, whichever services they play from.
     let own: OwnAccount
@@ -130,6 +132,7 @@ final class AppModel {
         listening = Sessions(core: core)
         suggestions = Suggestions(core: core)
         own = OwnAccount(core: core)
+        jams = Jams(core: core)
         widgets = WidgetFeed(core: core)
         var say: (String) -> Void = { _ in }
         library = LibraryModel(core: core) { say($0) }
@@ -142,6 +145,7 @@ final class AppModel {
         player.onProblem = { [weak self] problem in self?.report(problem) }
         downloads.say = { [weak self] words in self?.toast = words }
         own.say = { [weak self] words in self?.toast = words }
+        jams.say = { [weak self] words in self?.toast = words }
         own.onPlays = { [widgets] signedIn in
             if !signedIn { widgets.partFromDevices() }
             widgets.readRecents()
@@ -191,9 +195,9 @@ final class AppModel {
         } else if problem == .denied {
             sheet = .devices(track?.provider ?? "")
         } else if case .deviceLost(let device) = problem {
-            // Spotify has devices of its own, which are listed elsewhere.
+            // Spotify has devices of its own, which an account that may not play here has listed elsewhere.
             let provider = track?.provider ?? ""
-            let ours = own.remote && (own.devices.contains { $0.name == device } || kind(of: provider) != "spotify")
+            let ours = own.devices.contains { $0.name == device } || own.remote && kind(of: provider) != "spotify"
             offer(words, ToastAction(label: Words.devices) { [weak self] in self?.sheet = ours ? .ownDevices : .devices(provider) })
         } else if problem == .gated {
             offerSignIn(words, slug: track?.provider ?? "")

@@ -46,6 +46,7 @@ struct PlaybackSettings: View {
                     ListHead(Words.settingsStreamQuality)
                 }
             }
+            if let connect = set.spotifyConnect { SpotifyConnectRows(set: connect) }
         }
     }
 
@@ -57,6 +58,44 @@ struct PlaybackSettings: View {
         } else {
             LevelRow(choice: choice, network: network)
         }
+    }
+}
+
+/// Whether Spotify's own apps list the phone, and the name they give it.
+private struct SpotifyConnectRows: View {
+    let set: SpotifyConnectPreferences
+
+    @Environment(SettingsModel.self) private var model
+    @State private var name = ""
+    @FocusState private var typing: Bool
+
+    var body: some View {
+        Section {
+            SwitchRow(title: Words.settingsSpotifyConnect, detail: Words.spotifyConnectAbout, on: set.on) { on in
+                model.change { $0.setSpotifyConnect(on: on) }
+            }
+            if set.on {
+                TextField(
+                    Words.settingsSpotifyConnectName, text: $name,
+                    prompt: Text(Words.settingsSpotifyConnectName).foregroundStyle(Theme.muted)
+                )
+                .autocorrectionDisabled()
+                .focused($typing)
+                .submitLabel(.done)
+            }
+        } header: {
+            ListHead(Words.settingsGroupSpotifyConnect)
+        }
+        .animation(.default, value: set.on)
+        .onAppear { name = set.name }
+        .onChange(of: typing) { _, typing in if !typing { save() } }
+        .onDisappear(perform: save)
+    }
+
+    /// Keeps the name once the field is left.
+    private func save() {
+        guard name.trimmed != set.name else { return }
+        model.change { $0.setSpotifyConnectName(name: name) }
     }
 }
 

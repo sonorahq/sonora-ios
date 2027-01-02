@@ -62,6 +62,7 @@ extension Preferences {
     /// Whether anything about the playback can be set.
     var shapesPlayback: Bool {
         normalisation != nil || gapless != nil || sponsorblock != nil || blockAi != nil || stream != nil
+            || spotifyConnect != nil
     }
 
     /// Whether the page has anything to set.
