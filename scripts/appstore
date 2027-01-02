@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Signs the iPhone build for App Store Connect, from where Apple notarizes it for AltStore PAL. It needs a Mac.
+
+usage: scripts/appstore APP BUILD IDENTITY APP_PROFILE WIDGETS_PROFILE
+
+APP is the bundle of `scripts/build --device --release`, which stays as it is. BUILD is the number the build gets, and
+App Store Connect takes each number only once for a version. IDENTITY is a distribution certificate in the keychain,
+and the profiles are of the type App Store Connect. The IPA is written to build/appstore/Sonora.ipa.
+"""
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+GROUP = plistlib.loads((ROOT / "App/group.entitlements").read_bytes())["com.apple.security.application-groups"]
+
+
+def fail(message):
+    sys.exit(f"scripts/appstore: {message}")
+
+
+def run(*command):
+    done = subprocess.run(command, capture_output=True)
+    if done.returncode:
+        fail(f"{command[0]} failed\n{done.stderr.decode()}")
+    return done.stdout
+
+
+def entitlements(profile, bundle_id):
+    """What `profile` grants the bundle. Fails for a profile of another bundle or one without the app group."""
+    granted = plistlib.loads(run("security", "cms", "-D", "-i", str(profile)))["Entitlements"]
+    name = f"{granted['com.apple.developer.team-identifier']}.{bundle_id}"
+    if granted["application-identifier"] != name:
+        fail(f"{profile} is for {granted['application-identifier']} and not for {name}")
+    if granted.get("com.apple.security.application-groups") != GROUP:
+        fail(f"{profile} does not have the app group {GROUP[0]}")
+    # The profile allows every keychain group of the team. The app uses the one of its own name.
+    return {**granted, "keychain-access-groups": [name]}
+
+
+def sign(bundle, build, identity, profile, folder):
+    """Puts the build number and the profile into the bundle and signs it."""
+    path = bundle / "Info.plist"
+    info = plistlib.loads(path.read_bytes())
+    info["CFBundleVersion"] = build
+    path.write_bytes(plistlib.dumps(info))
+    shutil.copy(profile, bundle / "embedded.mobileprovision")
+    wanted = Path(folder) / f"{bundle.name}.entitlements"
+    wanted.write_bytes(plistlib.dumps(entitlements(profile, info["CFBundleIdentifier"])))
+    run("codesign", "--force", "--timestamp", "--sign", identity, "--entitlements", str(wanted), str(bundle))
+
+
+def main():
+    if len(sys.argv) != 6:
+        sys.exit(__doc__.strip())
+    app, build, identity, app_profile, widgets_profile = sys.argv[1:]
+    out = ROOT / "build/appstore"
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    with tempfile.TemporaryDirectory() as folder:
+        signed = Path(folder) / "Payload/Sonora.app"
+        shutil.copytree(app, signed, symlinks=True)
+        # The signature of the app covers the one of the widgets, which therefore comes first.
+        sign(signed / "PlugIns/Widgets.appex", build, identity, widgets_profile, folder)
+        sign(signed, build, identity, app_profile, folder)
+        run("codesign", "--verify", "--deep", "--strict", str(signed))
+        run("ditto", "-c", "-k", "--keepParent", str(signed.parent), str(out / "Sonora.ipa"))
+    print(out / "Sonora.ipa")
+
+
+main()

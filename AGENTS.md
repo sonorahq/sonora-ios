@@ -236,6 +236,9 @@ and run `scripts/core --pin <commit>` here with the full commit it built. Move t
 - `scripts/ipa` turns the iPhone build into `build/Sonora-VERSION.ipa`, the file to publish. It signs without a certificate,
   only to name the app group of `App/group.entitlements`. AltStore and SideStore read the group from that signature, and an
   app zipped without it gets empty widgets.
+- `scripts/appstore` signs the build for App Store Connect, where Apple notarizes it for AltStore PAL. The workflow
+  `release` runs it for a tag, or with `gh workflow run release.yml -f upload=true`. Nothing is submitted for review
+  by itself. Each bundle has its own `PrivacyInfo.xcprivacy`, which has to name every API Apple wants a reason for.
 - To try a change to the core before it has a build, set `SONORA_CORE` to a checkout of sonora-core.
   `scripts/build` then compiles that one, which takes clang, `llvm-ar`, rustup and its target `aarch64-apple-ios-sim`
   or `aarch64-apple-ios`.

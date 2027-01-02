@@ -1,11 +1,18 @@
 name: release
 
 # Builds the app with Xcode and packs the IPA for AltStore and SideStore. A tag such as v0.1.0 also
-# makes a draft of its release, which somebody has to publish. `gh workflow run release.yml` only builds.
+# makes a draft of its release, which somebody has to publish, and uploads the build to App Store Connect, where
+# Apple notarizes it for AltStore PAL once somebody submits it. `gh workflow run release.yml` only builds, and
+# uploads too with `-f upload=true`.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Upload the build to App Store Connect
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ github.ref }}
@@ -57,6 +64,75 @@ jobs:
           compression-level: 0
           retention-days: 7
           if-no-files-found: error
+
+  app-store-connect:
+    name: app store connect
+    if: github.ref_type == 'tag' || inputs.upload
+    needs: ipa
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ipa
+
+      - name: import the certificate
+        env:
+          CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
+          PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          secret=$(uuidgen)
+          security create-keychain -p "$secret" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$secret" "$keychain"
+          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/dist.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$secret" "$keychain" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/Apple Distribution/ { print $2; exit }')
+          [ -n "$identity" ] || { echo "::error::IOS_CERTIFICATE holds no valid Apple Distribution identity"; exit 1; }
+          echo "IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: sign
+        env:
+          APP_PROFILE: ${{ secrets.IOS_PROFILE_APP }}
+          WIDGETS_PROFILE: ${{ secrets.IOS_PROFILE_WIDGETS }}
+        run: |
+          printf %s "$APP_PROFILE" | base64 --decode > "$RUNNER_TEMP/app.mobileprovision"
+          printf %s "$WIDGETS_PROFILE" | base64 --decode > "$RUNNER_TEMP/widgets.mobileprovision"
+          mkdir unpacked && ditto -x -k Sonora-*.ipa unpacked
+          # A run that is started again keeps its number, and App Store Connect takes each build only once.
+          scripts/appstore unpacked/Payload/Sonora.app "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" "$IDENTITY" \
+            "$RUNNER_TEMP/app.mobileprovision" "$RUNNER_TEMP/widgets.mobileprovision"
+
+      - name: upload
+        env:
+          API_KEY: ${{ secrets.ASC_API_KEY }}
+          API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          API_ISSUER: ${{ secrets.ASC_API_ISSUER }}
+        run: |
+          keys="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys"
+          (umask 077 && printf '%s\n' "$API_KEY" > "$keys/AuthKey_$API_KEY_ID.p8")
+          for step in --validate-app --upload-app; do
+            xcrun altool "$step" --type ios --file build/appstore/Sonora.ipa \
+              --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER"
+          done
+
+      - name: delete the keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          rm -rf "$HOME/.appstoreconnect/private_keys" "$RUNNER_TEMP"/*.mobileprovision "$RUNNER_TEMP/dist.p12"
 
   draft:
     name: draft
