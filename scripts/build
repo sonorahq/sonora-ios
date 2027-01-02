@@ -140,6 +140,7 @@ sed "s/@PLATFORM@/$platform/; s/@MINIMUM@/$IOS_MIN/; s/@VERSION@/$(value CFBundl
 	s/@BUILD@/$(value CFBundleVersion)/" App/Widgets/Info.plist > "$widgets/Info.plist"
 for face in Regular Medium SemiBold Bold; do cp "App/Resources/Fonts/Inter-$face.ttf" "$widgets/"; done
 cp App/Resources/Icons/*.svg "$widgets/Icons/"
+cp App/Widgets/PrivacyInfo.xcprivacy "$widgets/"
 cp -R "$words"/*.lproj "$widgets/"
 intents SonoraWidgets "$widgets"
 
